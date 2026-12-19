@@ -36,7 +36,7 @@ npm run typecheck
 2. `npm run square -- locations` and copy a location ID into `SQUARE_LOCATION_ID`.
 3. Set `SQUARE_DEVICE_ID`:
    - **Sandbox:** use one of the test device IDs from Square's Terminal API sandbox testing page. They complete or cancel checkouts automatically.
-   - **Real Terminal:** `npm run square -- pair`, enter the code on the Terminal, then `npm run square -- device <code ID>` to get the device ID. Real Terminals take real money, so set `SQUARE_ENV=production` only for test 2, and the script cancels the test payment afterward.
+   - **Real Terminal (production only):** a physical Terminal cannot pair with the sandbox; sandbox codes are always rejected as "incorrect device code". Set `SQUARE_ENV=production` with your **production** access token and production location ID, then `npm run square -- pair`. On the Terminal, sign out, then tap the **Device code** button on the sign-in screen itself (not the field behind **Sign in**, which is for Square Point of Sale) and type the 6-character code within 5 minutes. Then `npm run square -- device <code ID>` gives the device ID. Real Terminals take real money, so use production only for test 2; the script cancels the test payment afterward.
 4. Run the tests. Each prints `PASS`, `FAIL` or `INCONCLUSIVE` with the evidence.
 
 What each test proves:

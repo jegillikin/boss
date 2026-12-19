@@ -182,11 +182,20 @@ switch (cmd) {
     break;
   }
   case "pair": {
+    if ((process.env.SQUARE_ENV || "sandbox") !== "production") {
+      console.log("Pairing a physical Terminal only works in production: sandbox device codes are always rejected as incorrect.");
+      console.log("For sandbox tests, skip pairing and set SQUARE_DEVICE_ID to a sandbox test device ID from Square's Terminal API docs.");
+      console.log("To pair your real Terminal, set SQUARE_ENV=production with your PRODUCTION access token and location ID, then run pair again.");
+      process.exit(1);
+    }
     const { device_code } = await square<{ device_code: { id: string; code: string; status: string } }>("POST", "/v2/devices/codes", {
       idempotency_key: idem(),
       device_code: { product_type: "TERMINAL_API", location_id: locationId(), name: "BOSS counter" },
     });
-    console.log(`Pairing code: ${device_code.code} (enter it on the Terminal: Settings > Device > Pair for Terminal API). Code ID ${device_code.id}.`);
+    console.log(`Pairing code: ${device_code.code}   (enter these 6 characters within 5 minutes)`);
+    console.log("On the Terminal: sign out first, then on the sign-in screen tap the Device code button directly.");
+    console.log("Do NOT tap Sign in first: the code field behind Sign in is for Square Point of Sale codes and rejects this one.");
+    console.log(`Code ID (not the code to type): ${device_code.id}`);
     console.log(`When paired, run: npm run square -- device ${device_code.id}`);
     break;
   }
