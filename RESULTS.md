@@ -1,0 +1,14 @@
+# Phase 0 results
+
+Fill in each row as tests are run. A FAIL is a useful result: the "If it fails" column in the spec says what changes.
+
+| # | Test | Passes when | Date | Result | Notes |
+|---|------|-------------|------|--------|-------|
+| 1 | Split tender on Square Terminal | One order takes cash plus two Terminal card checkouts; webhooks reconcile every tender | | | |
+| 2 | Partial Square gift card payment | A short gift card authorizes its balance and the rest is collected | | | |
+| 3 | Selling a Square gift card from BOSS | BOSS activates and loads a gift card | | | |
+| 4 | Amazon Selling Partner API access | Account approved; offer lookups return used offers by condition | | | Seller account application in progress |
+| 5 | Pricing on 200 sample ISBNs | Suggestion within 20% of my price for at least 80% of books | | | Settings used: |
+| 6 | Ghost sign-in and webhooks | A test paid member's webhook arrives with email, tier and status | | | |
+| 7 | Camera scanning | EAN-13 median read under 1 s on iPhone Safari and Android Chrome | | | Devices: |
+| 8 | DYMO label CSV | DYMO Connect imports the sample and prints correctly on the LabelWriter 550 | | | |

@@ -1,0 +1,33 @@
+{
+  "name": "boss",
+  "version": "0.0.1",
+  "private": true,
+  "description": "BOSS (Bookstore Operations and Sales System) for Jason's Books & Coffee: Phase 0 test kit",
+  "type": "module",
+  "engines": {
+    "node": ">=20.6"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "node --import tsx --test \"src/**/*.test.ts\"",
+    "pricing": "node --env-file-if-exists=.env --import tsx src/pricing/cli.ts",
+    "square": "node --env-file-if-exists=.env --import tsx src/square/cli.ts",
+    "webhooks": "node --env-file-if-exists=.env --import tsx src/server/webhooks.ts",
+    "dymo:sample": "node --import tsx src/dymo/sample-csv.ts",
+    "schema:check": "node --import tsx src/db/check-schema.ts",
+    "scanner": "vite scanner --host",
+    "scanner:build": "vite build scanner --outDir ../dist/scanner --emptyOutDir"
+  },
+  "dependencies": {
+    "fastify": "^5.2.0"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.2.17",
+    "@types/node": "^22.10.0",
+    "@vitejs/plugin-basic-ssl": "^1.2.0",
+    "barcode-detector": "^2.3.1",
+    "tsx": "^4.19.0",
+    "typescript": "^5.7.0",
+    "vite": "^6.0.0"
+  }
+}

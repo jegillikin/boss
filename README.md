@@ -1,0 +1,87 @@
+# BOSS — Phase 0 test kit
+
+BOSS (Bookstore Operations and Sales System) is the custom inventory and point-of-sale app for Jason's Books & Coffee. This repo currently holds the **Phase 0 test kit**: small, standalone tests that confirm the design before Phase 1 (intake) starts. The full plan is in the BOSS spec doc.
+
+Record each result in [RESULTS.md](RESULTS.md).
+
+## Setup
+
+Requires Node.js 20.6 or later.
+
+```sh
+npm install
+cp .env.example .env    # then fill in the keys you have
+npm test                # unit tests (pricing formula, ISBN, CSV, webhook signatures)
+npm run typecheck
+```
+
+## The tests
+
+| # | Test | Command | Needs |
+|---|------|---------|-------|
+| 1 | Split tender on Square Terminal | `npm run square -- split-tender 30 10` | Square sandbox token, location, device ID |
+| 2 | Partial Square gift card payment | `npm run square -- partial-gift-card 20` | A real Terminal and a gift card worth less than $20 |
+| 3 | Selling a Square gift card from BOSS | `npm run square -- gift-card-sell 25 [GAN]` | Square sandbox token, location |
+| 4 | Amazon pricing data | `npm run pricing` | Amazon SP-API keys (waiting on seller account approval) |
+| 5 | Pricing on 200 sample ISBNs | `npm run pricing` | eBay keys now; Amazon when approved; ISBNdb for titles |
+| 6 | Ghost webhooks | `npm run webhooks` | A public URL for the receiver |
+| 7 | Camera and scanner reads | `npm run scanner` | iPhone/iPad and Android on the same Wi-Fi |
+| 8 | DYMO label import | `npm run dymo:sample` | DYMO Connect and the LabelWriter 550 |
+
+`npm run schema:check` also loads the first draft database schema ([db/schema.sql](db/schema.sql)) into an in-memory PostgreSQL and checks the store-credit and consignment ledgers balance.
+
+### 1–3. Square
+
+1. In the [Square Developer Dashboard](https://developer.squareup.com/apps), open your app and copy the **sandbox** access token into `SQUARE_ACCESS_TOKEN`.
+2. `npm run square -- locations` and copy a location ID into `SQUARE_LOCATION_ID`.
+3. Set `SQUARE_DEVICE_ID`:
+   - **Sandbox:** use one of the test device IDs from Square's Terminal API sandbox testing page. They complete or cancel checkouts automatically.
+   - **Real Terminal:** `npm run square -- pair`, enter the code on the Terminal, then `npm run square -- device <code ID>` to get the device ID. Real Terminals take real money, so set `SQUARE_ENV=production` only for test 2, and the script cancels the test payment afterward.
+4. Run the tests. Each prints `PASS`, `FAIL` or `INCONCLUSIVE` with the evidence.
+
+What each test proves:
+- **split-tender:** one Square order takes a cash payment plus two Terminal card checkouts, then is paid as a whole (`PayOrder`) with three tenders that add up. If Square refuses to attach Terminal payments to the order, the script says so; BOSS would then keep the split in its own records.
+- **partial-gift-card:** a short gift card authorizes only its balance, so BOSS can collect the rest another way. The sandbox may not simulate gift cards on a device; if so, run this one on the real Terminal.
+- **gift-card-sell:** BOSS creates (or registers a physical card by its GAN), activates and loads a Square gift card backed by the buyer's payment.
+
+### 4–5. Pricing
+
+Fill `data/sample-isbns.csv` with about 200 books from the shelves:
+
+```csv
+isbn,condition,my_price
+9780140449136,good,6.00
+```
+
+`condition` is one of `new, fine, very_good, good, fair, poor`. `my_price` is what you would charge. The three rows in the file now are examples only.
+
+`npm run pricing` writes `data/pricing-results.csv` and prints the share of books where the suggestion is within 20% of your price. The target is 80%. To tune, edit [src/pricing/settings.ts](src/pricing/settings.ts) (trim %, condition multipliers, market factor, minimum offers, floor, price ending) and rerun. eBay keys come from the [eBay Developers Program](https://developer.ebay.com/) (production application keys). Amazon is skipped until its keys are in `.env`.
+
+### 6. Ghost webhooks
+
+`npm run webhooks` starts a receiver on port 8787 that logs every Square and Ghost webhook to `data/webhooks.jsonl`. Expose it publicly (for example as a temporary Cloudron app or a `cloudflared` tunnel), then:
+- In Ghost Admin → Settings → Integrations, add a custom integration with webhooks for member added, edited and deleted pointing at `<public URL>/webhooks/ghost`.
+- In Square, subscribe `<public URL>/webhooks/square` to `terminal.checkout.updated`, `payment.updated` and `order.updated`, and set `SQUARE_WEBHOOK_SIGNATURE_KEY` and `SQUARE_WEBHOOK_URL` so signatures are checked.
+
+Join a paid tier with a test email and confirm the payload arrives with the member's email, tier and status.
+
+### 7. Scanner
+
+`npm run scanner` serves the test page over HTTPS on your local network (accept the self-signed certificate warning once per device). Open the printed `https://<your-mac-ip>:5173` address on each phone and tablet, press **Start camera**, then **Next book** before each barcode. The page reports the median read time and PASS when it is under 1 second. The text field tests a USB or Bluetooth scanner. **Copy results** puts the reads on the clipboard for RESULTS.md.
+
+### 8. DYMO labels
+
+`npm run dymo:sample` writes `data/dymo-sample.csv` with five awkward labels (accents, quotes, long titles). In DYMO Connect, design a label with text objects and a **Code 128** barcode object, use **Import Data** to load the CSV, link each object to a column, and print. If accents print wrong, rerun with `npm run dymo:sample -- --bom`. The LabelWriter 550 only prints on genuine DYMO labels.
+
+## Layout
+
+```
+src/pricing/   formula (tested), settings, sources (ISBNdb, eBay, Amazon), CLI
+src/square/    REST client, Terminal checkout helpers, test CLI
+src/server/    webhook receiver and Square signature check
+src/dymo/      sample label CSV
+src/db/        schema check with PGlite
+src/lib/       CSV, ISBN, HTTP helpers
+db/schema.sql  first-draft PostgreSQL schema
+scanner/       camera and scanner test page (Vite)
+```

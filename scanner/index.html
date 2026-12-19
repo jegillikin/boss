@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>BOSS scanner test</title>
+    <style>
+      :root { font-family: -apple-system, system-ui, sans-serif; color-scheme: light dark; }
+      body { margin: 0; padding: 16px; max-width: 720px; margin-inline: auto; }
+      h1 { font-size: 20px; margin: 0 0 4px; }
+      p { margin: 4px 0 12px; color: GrayText; }
+      .row { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+      button { font: inherit; padding: 10px 14px; border-radius: 8px; border: 1px solid GrayText; background: Canvas; color: CanvasText; }
+      button.primary { background: #2563eb; color: white; border-color: #2563eb; }
+      video { width: 100%; border-radius: 8px; background: #000; aspect-ratio: 4 / 3; object-fit: cover; }
+      input { font: inherit; padding: 10px; width: 100%; box-sizing: border-box; border-radius: 8px; border: 1px solid GrayText; }
+      table { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: 14px; }
+      th, td { text-align: left; padding: 6px 4px; border-bottom: 1px solid color-mix(in srgb, GrayText 40%, transparent); }
+      .stats { font-size: 15px; margin: 12px 0; }
+      .pass { color: #15803d; font-weight: 600; }
+      .fail { color: #b91c1c; font-weight: 600; }
+      section { margin-bottom: 24px; }
+    </style>
+  </head>
+  <body>
+    <h1>BOSS scanner test</h1>
+    <p>Phase 0: camera reads an EAN-13 in under 1 second; keyboard-style scanners work in a text field.</p>
+
+    <section>
+      <h2>Camera</h2>
+      <div class="row">
+        <button id="start" class="primary">Start camera</button>
+        <button id="next">Next book</button>
+        <button id="stop">Stop</button>
+      </div>
+      <video id="video" playsinline muted></video>
+      <p>Press <b>Next book</b>, then hold the book's barcode up. The timer runs from the press to the first read.</p>
+    </section>
+
+    <section>
+      <h2>USB / Bluetooth scanner</h2>
+      <input id="wedge" placeholder="Click here, then scan" autocomplete="off" />
+    </section>
+
+    <div class="stats" id="stats">No reads yet.</div>
+    <div class="row"><button id="copy">Copy results</button><button id="clear">Clear</button></div>
+    <table>
+      <thead><tr><th>#</th><th>Code</th><th>Format</th><th>Input</th><th>Time</th></tr></thead>
+      <tbody id="log"></tbody>
+    </table>
+
+    <script type="module" src="./main.js"></script>
+  </body>
+</html>

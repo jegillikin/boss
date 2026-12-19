@@ -1,0 +1,36 @@
+/** Store conditions, as BOSS records them on an item. */
+export const STORE_CONDITIONS = ["new", "fine", "very_good", "good", "fair", "poor"] as const;
+export type StoreCondition = (typeof STORE_CONDITIONS)[number];
+
+/** One competing offer seen on a marketplace. Money is integer cents. */
+export interface Offer {
+  source: "amazon" | "ebay";
+  priceCents: number;
+  shippingCents: number;
+  condition: StoreCondition;
+}
+
+export interface PricingSettings {
+  /** Fraction trimmed from EACH end before averaging (0.10 = 10%). */
+  trimFraction: number;
+  /** Price multipliers relative to "good" = 1.0. */
+  conditionMultipliers: Record<StoreCondition, number>;
+  /** Corrects for seeing only the lowest offers. 1.0 = no change. */
+  marketFactor: number;
+  /** Fewer offers than this: use the median and flag the row. */
+  minOffers: number;
+  /** Lowest price BOSS will suggest, in cents. */
+  floorCents: number;
+  /** "whole" rounds to $X.00, "half" to $X.00 or $X.50, "none" to the cent. */
+  priceEnding: "whole" | "half" | "none";
+}
+
+export type PricingFlag = "no_offers" | "few_offers" | "at_floor";
+
+export interface PriceSuggestion {
+  suggestedCents: number | null;
+  basis: "trimmed_mean" | "median" | "none";
+  offerCount: number;
+  usedCount: number;
+  flags: PricingFlag[];
+}

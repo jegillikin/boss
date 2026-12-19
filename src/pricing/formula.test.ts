@@ -1,0 +1,92 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { median, roundToEnding, suggestPrice, trimmedMean } from "./formula.ts";
+import { defaultPricingSettings } from "./settings.ts";
+import type { Offer, PricingSettings, StoreCondition } from "./types.ts";
+
+const flat: PricingSettings = {
+  ...defaultPricingSettings,
+  conditionMultipliers: { new: 1, fine: 1, very_good: 1, good: 1, fair: 1, poor: 1 },
+  floorCents: 0,
+  priceEnding: "none",
+};
+
+const offer = (dollars: number, condition: StoreCondition = "good", shipping = 0): Offer => ({
+  source: "ebay",
+  priceCents: Math.round(dollars * 100),
+  shippingCents: Math.round(shipping * 100),
+  condition,
+});
+
+test("trimmedMean drops 10% from each end", () => {
+  // 10 values: one dropped from each end -> mean of 2..9 = 5.5
+  const r = trimmedMean([1, 2, 3, 4, 5, 6, 7, 8, 9, 100], 0.1);
+  assert.equal(r.used, 8);
+  assert.equal(r.mean, 5.5);
+});
+
+test("trimmedMean with too few values to trim keeps them all", () => {
+  assert.deepEqual(trimmedMean([4, 6], 0.1), { mean: 5, used: 2 });
+});
+
+test("median handles odd and even counts", () => {
+  assert.equal(median([3, 1, 2]), 2);
+  assert.equal(median([4, 1, 3, 2]), 2.5);
+});
+
+test("roundToEnding", () => {
+  assert.equal(roundToEnding(1234, "whole"), 1200);
+  assert.equal(roundToEnding(1276, "half"), 1300);
+  assert.equal(roundToEnding(1224, "half"), 1200);
+  assert.equal(roundToEnding(1226, "half"), 1250);
+  assert.equal(roundToEnding(1234, "none"), 1234);
+});
+
+test("no offers gives no suggestion", () => {
+  const r = suggestPrice([], "good", flat);
+  assert.equal(r.suggestedCents, null);
+  assert.deepEqual(r.flags, ["no_offers"]);
+});
+
+test("few offers falls back to the median and flags it", () => {
+  const r = suggestPrice([offer(5), offer(10), offer(40)], "good", flat);
+  assert.equal(r.basis, "median");
+  assert.equal(r.suggestedCents, 1000);
+  assert.ok(r.flags.includes("few_offers"));
+});
+
+test("an outlier is trimmed away", () => {
+  const offers = [8, 9, 10, 10, 10, 11, 12, 10, 9, 500].map((d) => offer(d));
+  const r = suggestPrice(offers, "good", flat);
+  assert.equal(r.basis, "trimmed_mean");
+  assert.equal(r.usedCount, 8);
+  // kept: 9,9,10,10,10,10,11,12 -> 10.125
+  assert.equal(r.suggestedCents, 1013);
+});
+
+test("landed price includes shipping", () => {
+  const offers = Array.from({ length: 5 }, () => offer(6, "good", 4));
+  assert.equal(suggestPrice(offers, "good", flat).suggestedCents, 1000);
+});
+
+test("offers in other conditions are normalised, then scaled to the item's condition", () => {
+  const s = defaultPricingSettings;
+  // Five Very Good offers at $11.50 = $10.00 Good-equivalent each
+  const offers = Array.from({ length: 5 }, () => offer(11.5, "very_good"));
+  const good = suggestPrice(offers, "good", { ...s, floorCents: 0 });
+  assert.equal(good.suggestedCents, 1000);
+  const fair = suggestPrice(offers, "fair", { ...s, floorCents: 0 });
+  assert.equal(fair.suggestedCents, 800);
+});
+
+test("market factor scales the result", () => {
+  const offers = Array.from({ length: 5 }, () => offer(10));
+  assert.equal(suggestPrice(offers, "good", { ...flat, marketFactor: 1.2 }).suggestedCents, 1200);
+});
+
+test("floor holds and is flagged", () => {
+  const offers = Array.from({ length: 5 }, () => offer(1));
+  const r = suggestPrice(offers, "good", { ...flat, floorCents: 300 });
+  assert.equal(r.suggestedCents, 300);
+  assert.ok(r.flags.includes("at_floor"));
+});

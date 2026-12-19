@@ -1,0 +1,20 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { isbn10To13, isbn13To10, parseIsbn } from "./isbn.ts";
+
+test("converts between ISBN-10 and ISBN-13", () => {
+  assert.equal(isbn10To13("0140449132"), "9780140449136");
+  assert.equal(isbn13To10("9780140449136"), "0140449132");
+  assert.equal(isbn13To10("9780306406157"), "0306406152");
+});
+
+test("handles an X check digit", () => {
+  assert.equal(isbn13To10("9780804429573"), "080442957X");
+  assert.deepEqual(parseIsbn("0-8044-2957-x"), { isbn13: "9780804429573", isbn10: "080442957X" });
+});
+
+test("979 ISBNs have no ISBN-10; invalid input is rejected", () => {
+  assert.deepEqual(parseIsbn("979-10-90636-07-1"), { isbn13: "9791090636071", isbn10: null });
+  assert.equal(parseIsbn("9780140449137"), null);
+  assert.equal(parseIsbn("hello"), null);
+});
