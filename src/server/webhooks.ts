@@ -9,17 +9,29 @@
  *   Square: <public>/webhooks/square  (events: terminal.checkout.updated, payment.updated, order.updated, gift_card.activity.created)
  *   Ghost:  <public>/webhooks/ghost   (events: member added, member edited, member deleted)
  */
-import { appendFileSync } from "node:fs";
+import { appendFileSync, mkdirSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import Fastify from "fastify";
 import { verifySquareSignature } from "./signature.ts";
 
-const app = Fastify({ logger: { level: "info" } });
+// Always the repo's data folder, whatever directory the server was started from.
+const LOG = resolve(dirname(fileURLToPath(import.meta.url)), "../../data/webhooks.jsonl");
+mkdirSync(dirname(LOG), { recursive: true });
 
-// Keep the raw body: Square's signature is computed over the exact bytes.
-app.addContentTypeParser("application/json", { parseAs: "string" }, (_req, body, done) => done(null, body));
+const app = Fastify({ logger: false });
+
+// Keep the raw body for every content type: Square's signature is computed over the exact bytes.
+app.removeAllContentTypeParsers();
+app.addContentTypeParser("*", { parseAs: "string" }, (_req, body, done) => done(null, body));
+
+// Print every request, so a wrong path or method shows up in the Terminal.
+app.addHook("onResponse", async (req, reply) => {
+  console.log(`${new Date().toLocaleTimeString()}  ${req.method} ${req.url} -> ${reply.statusCode}`);
+});
 
 const log = (entry: Record<string, unknown>) =>
-  appendFileSync("data/webhooks.jsonl", JSON.stringify({ at: new Date().toISOString(), ...entry }) + "\n");
+  appendFileSync(LOG, JSON.stringify({ at: new Date().toISOString(), ...entry }) + "\n");
 
 app.get("/health", async () => ({ ok: true }));
 
@@ -49,8 +61,14 @@ app.post("/webhooks/ghost", async (req) => {
   }
   // Ghost's signature header is logged, not enforced, in Phase 0.
   log({ source: "ghost", signature: req.headers["x-ghost-signature"] ?? null, payload });
+  const m = (payload as { member?: { current?: { email?: string; status?: string } } })?.member?.current;
+  console.log(`  Ghost webhook logged${m ? `: ${m.email ?? "?"} (${m.status ?? "?"})` : ""}`);
   return { ok: true };
 });
 
 const port = Number(process.env.PORT || 8787);
 await app.listen({ port, host: "0.0.0.0" });
+console.log(`Webhook receiver on http://localhost:${port}`);
+console.log(`  Ghost:  POST <public URL>/webhooks/ghost`);
+console.log(`  Square: POST <public URL>/webhooks/square`);
+console.log(`Logging to ${LOG}`);
