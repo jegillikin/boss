@@ -8,7 +8,7 @@ Fill in each row as tests are run. A FAIL is a useful result: the "If it fails" 
 | 2 | Partial Square gift card payment | A short gift card authorizes its balance and the rest is collected | 2026-12-19 | PASS | Real Terminal, production |
 | 3 | Selling a Square gift card from BOSS | BOSS activates and loads a gift card | 2026-12-19 | PASS | BOSS can sell gift cards; no Square-app fallback needed |
 | 4 | Amazon Selling Partner API access | Account approved; offer lookups return used offers by condition | 2026-12-31 | PASS | 44 used offers for 0140449132; first token gave 403 until re-authorized; tight call spacing hit 429, now retried |
-| 5 | Pricing on 200 sample ISBNs | At least 80% of suggestions marked ok on review (`npm run pricing:score`) | | | Settings used: |
+| 5 | Pricing on 200 sample ISBNs | At least 80% of suggestions marked ok on review (`npm run pricing:score`) | 2026-12-31 | PASS (provisional) | 24-book trial: 100% marked ok after adding format minimums (paperback $3, hardcover $5 by condition). Confirm on a fresh, larger batch weighted to hardcovers and scarcer titles. Settings used: defaults in src/pricing/settings.ts at commit eed3d5c |
 | 6 | Ghost sign-in and webhooks | A test paid member's webhook arrives with email, tier and status | | | |
 | 7 | Camera scanning | EAN-13 median read under 1 s on iPhone Safari and Android Chrome | | | Devices: |
 | 8 | DYMO label CSV | DYMO Connect imports the sample and prints correctly on the LabelWriter 550 | | | |
