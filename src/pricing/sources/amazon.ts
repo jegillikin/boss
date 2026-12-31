@@ -1,4 +1,6 @@
 import { fetchJson, HttpError, requireEnv, sleep } from "../../lib/http.ts";
+
+export const AMAZON_HOST = "https://sellingpartnerapi-na.amazon.com";
 import type { Offer, StoreCondition } from "../types.ts";
 
 /**
@@ -10,7 +12,7 @@ import type { Offer, StoreCondition } from "../types.ts";
 let token: { value: string; expires: number } | null = null;
 let lastCall = 0;
 
-async function lwaToken(): Promise<string> {
+export async function lwaToken(): Promise<string> {
   if (token && Date.now() < token.expires - 60_000) return token.value;
   const data = await fetchJson<{ access_token: string; expires_in: number }>("https://api.amazon.com/auth/o2/token", {
     method: "POST",
@@ -40,6 +42,8 @@ function mapSubCondition(itemCondition: string, sub: string | undefined): StoreC
       return "good";
     case "acceptable":
       return "fair";
+    case "poor":
+      return "poor";
     default:
       return null;
   }
@@ -74,7 +78,7 @@ async function fetchCondition(asin: string, condition: "New" | "Used"): Promise<
     }
     return offers;
   } catch (e) {
-    if (e instanceof HttpError && (e.status === 404 || e.status === 400)) return [];
+    if (e instanceof HttpError) throw new Error(`Amazon ${condition} offers for ${asin}: HTTP ${e.status} ${e.body.slice(0, 300)}`);
     throw e;
   }
 }

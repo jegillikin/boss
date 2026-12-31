@@ -100,6 +100,7 @@ for (const [i, row] of rows.entries()) {
   });
   out.push(record);
   console.log(s.suggestedCents === null ? "no offers" : `$${dollars(s.suggestedCents)} (${offers.length} offers)`);
+  for (const err of errors) console.log(`    ERROR ${err}`);
 }
 
 const columns = ["isbn", "title", "authors", "condition", "list_price", "my_price", "suggested", "diff_pct", "within_20pct", "basis", "amazon_offers", "ebay_offers", "flags", "error"];

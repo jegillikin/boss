@@ -16,7 +16,8 @@
     "dymo:sample": "node --import tsx src/dymo/sample-csv.ts",
     "schema:check": "node --import tsx src/db/check-schema.ts",
     "scanner": "vite scanner --host",
-    "scanner:build": "vite build scanner --outDir ../dist/scanner --emptyOutDir"
+    "scanner:build": "vite build scanner --outDir ../dist/scanner --emptyOutDir",
+    "amazon:probe": "node --env-file-if-exists=.env --import tsx src/pricing/amazon-probe.ts"
   },
   "dependencies": {
     "fastify": "^5.2.0"
