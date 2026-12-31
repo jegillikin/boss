@@ -47,8 +47,10 @@ for (const [i, row] of rows.entries()) {
   process.stdout.write(`[${i + 1}/${rows.length}] ${row.isbn} ... `);
 
   if (!ids) {
-    out.push({ ...record, error: "invalid ISBN" });
-    console.log("invalid ISBN");
+    const digits = (row.isbn ?? "").replace(/[^0-9Xx]/g, "");
+    const why = digits.length === 13 || digits.length === 10 ? "check digit wrong (typo, or a misprinted ISBN)" : `${digits.length} digits`;
+    out.push({ ...record, error: `invalid ISBN: ${why}` });
+    console.log(`invalid ISBN: ${why}`);
     continue;
   }
   if (!STORE_CONDITIONS.includes(condition)) {

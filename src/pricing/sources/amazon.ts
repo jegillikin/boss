@@ -97,6 +97,8 @@ async function fetchCondition(asin: string, condition: "New" | "Used"): Promise<
     }
     return offers;
   } catch (e) {
+    // Amazon has no listing for this ISBN-10: that's "no offers", not a failure.
+    if (e instanceof HttpError && e.status === 400 && e.body.includes("invalid ASIN")) return [];
     if (e instanceof HttpError) throw new Error(`Amazon ${condition} offers for ${asin}: HTTP ${e.status} ${e.body.slice(0, 300)}`);
     throw e;
   }

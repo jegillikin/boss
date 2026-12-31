@@ -18,3 +18,7 @@ test("979 ISBNs have no ISBN-10; invalid input is rejected", () => {
   assert.equal(parseIsbn("9780140449137"), null);
   assert.equal(parseIsbn("hello"), null);
 });
+
+test("restores a leading zero dropped by a spreadsheet", () => {
+  assert.deepEqual(parseIsbn("801025540"), { isbn13: "9780801025549", isbn10: "0801025540" });
+});

@@ -33,7 +33,9 @@ export function isbn13To10(isbn13: string): string | null {
 
 /** Returns { isbn13, isbn10 } for any valid ISBN input, or null. */
 export function parseIsbn(raw: string): { isbn13: string; isbn10: string | null } | null {
-  const n = normalizeIsbn(raw);
+  let n = normalizeIsbn(raw);
+  // Spreadsheets drop the leading zero of ISBN-10s such as 0801025540; 9-digit SBNs need it too.
+  if (/^\d{8}[\dX]$/.test(n)) n = "0" + n;
   if (isValidIsbn13(n)) return { isbn13: n, isbn10: isbn13To10(n) };
   if (isValidIsbn10(n)) return { isbn13: isbn10To13(n), isbn10: n };
   return null;
