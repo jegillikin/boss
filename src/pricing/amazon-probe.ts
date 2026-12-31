@@ -32,7 +32,7 @@ for (const condition of ["Used", "New"] as const) {
   const url = `${AMAZON_HOST}/products/pricing/v0/items/${asin}/offers?MarketplaceId=${market}&ItemCondition=${condition}`;
   const res = await fetch(url, { headers: { "x-amz-access-token": token } });
   const text = await res.text();
-  console.log(`\n== ${condition}: HTTP ${res.status}`);
+  console.log(`\n== ${condition}: HTTP ${res.status}  (x-amzn-RequestId: ${res.headers.get("x-amzn-requestid") ?? "none"})`);
   try {
     const json = JSON.parse(text);
     const p = json.payload;
