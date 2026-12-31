@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { median, roundToEnding, suggestPrice, trimmedMean } from "./formula.ts";
+import { formatFloor, formatFromBinding, median, roundToEnding, suggestPrice, trimmedMean } from "./formula.ts";
 import { defaultPricingSettings } from "./settings.ts";
 import type { Offer, PricingSettings, StoreCondition } from "./types.ts";
 
@@ -43,10 +43,46 @@ test("roundToEnding", () => {
   assert.equal(roundToEnding(1234, "none"), 1234);
 });
 
-test("no offers gives no suggestion", () => {
+test("no offers and unknown format gives no suggestion", () => {
   const r = suggestPrice([], "good", flat);
   assert.equal(r.suggestedCents, null);
-  assert.deepEqual(r.flags, ["no_offers"]);
+  assert.deepEqual(r.flags, ["format_unknown", "no_offers"]);
+});
+
+test("no offers with a known format starts at the format minimum", () => {
+  const r = suggestPrice([], "good", defaultPricingSettings, "hardcover");
+  assert.equal(r.basis, "format_floor");
+  assert.equal(r.suggestedCents, 500);
+  assert.ok(r.flags.includes("no_offers"));
+});
+
+test("format minimums follow store practice and scale with condition", () => {
+  const s = defaultPricingSettings;
+  assert.equal(formatFloor("paperback", "good", s), 300);
+  assert.equal(formatFloor("paperback", "fair", s), 300); // global floor
+  assert.equal(formatFloor("hardcover", "good", s), 500);
+  assert.equal(formatFloor("hardcover", "very_good", s), 600); // 575 -> 600
+  assert.equal(formatFloor("hardcover", "fine", s), 700); // 675 -> 700
+  assert.equal(formatFloor("hardcover", "new", s), 800);
+});
+
+test("cheap market offers fall to the format minimum; scarce ones rise above it", () => {
+  const s = defaultPricingSettings;
+  const cheap = Array.from({ length: 20 }, () => offer(0.5, "good", 3.99));
+  const r = suggestPrice(cheap, "good", s, "hardcover");
+  assert.equal(r.suggestedCents, 500);
+  assert.ok(r.flags.includes("at_format_floor"));
+  const scarce = Array.from({ length: 6 }, () => offer(20, "good", 3.99));
+  assert.equal(suggestPrice(scarce, "good", s, "hardcover").suggestedCents, 2000);
+});
+
+test("formatFromBinding", () => {
+  assert.equal(formatFromBinding("Mass Market Paperback"), "paperback");
+  assert.equal(formatFromBinding("Paperback"), "paperback");
+  assert.equal(formatFromBinding("Hardcover"), "hardcover");
+  assert.equal(formatFromBinding("Library Binding"), "hardcover");
+  assert.equal(formatFromBinding("Audio CD"), "other");
+  assert.equal(formatFromBinding(""), null);
 });
 
 test("few offers falls back to the median and flags it", () => {

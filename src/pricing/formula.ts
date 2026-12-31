@@ -1,4 +1,4 @@
-import type { Offer, PriceSuggestion, PricingFlag, PricingSettings, StoreCondition } from "./types.ts";
+import type { BookFormat, Offer, PriceSuggestion, PricingFlag, PricingSettings, StoreCondition } from "./types.ts";
 
 /** Mean after dropping floor(n * fraction) values from each end. */
 export function trimmedMean(values: number[], fraction: number): { mean: number; used: number } {
@@ -32,16 +32,40 @@ export function roundToEnding(cents: number, ending: PricingSettings["priceEndin
  * "good"-condition equivalent using the condition multipliers, so offers in
  * any condition can be pooled. The pooled values are trimmed and averaged,
  * then scaled to the item's own condition and the market factor, rounded,
- * and held at the floor.
+ * and held at the format minimum (or the global floor when the format is
+ * unknown). With no offers and a known format, the format minimum is the
+ * starting price.
  */
+/** Map a binding description ("Mass Market Paperback", "Hardcover", "Library Binding"...) to a format. */
+export function formatFromBinding(binding: string | null | undefined): BookFormat | null {
+  const b = (binding ?? "").toLowerCase();
+  if (!b) return null;
+  if (/hard|cloth|library|leather/.test(b)) return "hardcover";
+  if (/paper|mass market|soft|trade/.test(b)) return "paperback";
+  return "other";
+}
+
+/** The format minimum for this condition, rounded to the price ending, never below the global floor. */
+export function formatFloor(format: BookFormat, condition: StoreCondition, settings: PricingSettings): number {
+  const scaled = roundToEnding(settings.formatFloorCents[format] * settings.conditionMultipliers[condition], settings.priceEnding);
+  return Math.max(scaled, settings.floorCents);
+}
+
 export function suggestPrice(
   offers: Offer[],
   itemCondition: StoreCondition,
   settings: PricingSettings,
+  format: BookFormat | null = null,
 ): PriceSuggestion {
   const flags: PricingFlag[] = [];
+  if (!format) flags.push("format_unknown");
+  const minimum = format ? formatFloor(format, itemCondition, settings) : settings.floorCents;
+
   if (offers.length === 0) {
-    return { suggestedCents: null, basis: "none", offerCount: 0, usedCount: 0, lowCents: null, highCents: null, flags: ["no_offers"] };
+    flags.push("no_offers");
+    return format
+      ? { suggestedCents: minimum, basis: "format_floor", offerCount: 0, usedCount: 0, lowCents: null, highCents: null, flags }
+      : { suggestedCents: null, basis: "none", offerCount: 0, usedCount: 0, lowCents: null, highCents: null, flags };
   }
 
   const m = settings.conditionMultipliers;
@@ -65,9 +89,9 @@ export function suggestPrice(
   }
 
   let cents = roundToEnding(centre * m[itemCondition] * settings.marketFactor, settings.priceEnding);
-  if (cents <= settings.floorCents) {
-    cents = settings.floorCents;
-    flags.push("at_floor");
+  if (cents <= minimum) {
+    cents = minimum;
+    flags.push(format ? "at_format_floor" : "at_floor");
   }
   return {
     suggestedCents: cents,

@@ -58,7 +58,7 @@ isbn,condition,my_price
 1. `npm run pricing` writes a review sheet, `data/pricing-results.csv`, with BOSS's suggested price for each book and the low and high offers it was built from.
 2. Open it in Numbers or Excel. For each book, put `ok`, `high` or `low` in the **verdict** column. Where it's off, put what you'd charge in **your_price**. (A your_price alone is enough; the verdict is then worked out from it.) Save as CSV.
 3. `npm run pricing:score` reports the share marked ok (target 80%) and, from your prices, suggests a new market factor and condition multipliers.
-4. Edit [src/pricing/settings.ts](src/pricing/settings.ts) (trim %, condition multipliers, market factor, shipping allowance, minimum offers, floor, price ending), then price and review a **fresh** batch of books to confirm. Rescoring the same books overstates the result.
+4. Edit [src/pricing/settings.ts](src/pricing/settings.ts) (trim %, condition multipliers, market factor, shipping allowance, minimum offers, format minimums, floor, price ending), then price and review a **fresh** batch of books to confirm. Rescoring the same books overstates the result.
 
 eBay keys come from the [eBay Developers Program](https://developer.ebay.com/) (production application keys). Amazon is used when its keys are in `.env`. `npm run amazon:probe -- <ISBN>` shows Amazon's raw reply for one book if anything looks wrong.
 

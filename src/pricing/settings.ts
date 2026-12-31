@@ -18,5 +18,7 @@ export const defaultPricingSettings: PricingSettings = {
   shippingAllowanceCents: 399,
   minOffers: 5,
   floorCents: 300,
+  // Store practice (Dec 2026): paperbacks about $3, hardcovers $5 to $7.50
+  formatFloorCents: { paperback: 300, hardcover: 500, other: 300 },
   priceEnding: "half",
 };

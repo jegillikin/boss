@@ -10,6 +10,9 @@ export interface Offer {
   condition: StoreCondition;
 }
 
+/** Physical format, from ISBNdb's binding field. */
+export type BookFormat = "paperback" | "hardcover" | "other";
+
 export interface PricingSettings {
   /** Fraction trimmed from EACH end before averaging (0.10 = 10%). */
   trimFraction: number;
@@ -25,17 +28,22 @@ export interface PricingSettings {
   shippingAllowanceCents: number;
   /** Fewer offers than this: use the median and flag the row. */
   minOffers: number;
-  /** Lowest price BOSS will suggest, in cents. */
+  /** Lowest price BOSS will suggest for anything, in cents. */
   floorCents: number;
+  /**
+   * Shelf minimum by format for a "good" copy, scaled by the condition
+   * multiplier. Market data only raises a price above it.
+   */
+  formatFloorCents: Record<BookFormat, number>;
   /** "whole" rounds to $X.00, "half" to $X.00 or $X.50, "none" to the cent. */
   priceEnding: "whole" | "half" | "none";
 }
 
-export type PricingFlag = "no_offers" | "few_offers" | "at_floor";
+export type PricingFlag = "no_offers" | "few_offers" | "at_floor" | "at_format_floor" | "format_unknown";
 
 export interface PriceSuggestion {
   suggestedCents: number | null;
-  basis: "trimmed_mean" | "median" | "none";
+  basis: "trimmed_mean" | "median" | "format_floor" | "none";
   offerCount: number;
   usedCount: number;
   /** Lowest and highest offer after the shipping allowance, before condition scaling. */

@@ -13,7 +13,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { parseCsv, toCsv } from "../lib/csv.ts";
 import { hasEnv } from "../lib/http.ts";
 import { parseIsbn } from "../lib/isbn.ts";
-import { suggestPrice } from "./formula.ts";
+import { formatFromBinding, suggestPrice } from "./formula.ts";
 import { defaultPricingSettings } from "./settings.ts";
 import { amazonOffers } from "./sources/amazon.ts";
 import { ebayOffers } from "./sources/ebay.ts";
@@ -60,9 +60,12 @@ for (const [i, row] of rows.entries()) {
   }
 
   const errors: string[] = [];
+  let binding: string | null = null;
   if (useIsbndb) {
     try {
       const meta = await isbndbLookup(ids.isbn13);
+      binding = meta?.binding ?? null;
+      if (!meta) errors.push("isbndb: no record");
       Object.assign(record, {
         title: meta?.title ?? "",
         authors: meta?.authors.join("; ") ?? "",
@@ -89,7 +92,10 @@ for (const [i, row] of rows.entries()) {
     }
   }
 
-  const s = suggestPrice(offers, condition, defaultPricingSettings);
+  const format = formatFromBinding(binding);
+  record.format = format ?? "";
+  record.binding = binding ?? "";
+  const s = suggestPrice(offers, condition, defaultPricingSettings, format);
   const diff = s.suggestedCents !== null && myPriceCents ? (s.suggestedCents - myPriceCents) / myPriceCents : null;
   Object.assign(record, {
     amazon_offers: offers.filter((o) => o.source === "amazon").length,
@@ -104,11 +110,12 @@ for (const [i, row] of rows.entries()) {
     error: errors.join(" | "),
   });
   out.push(record);
-  console.log(s.suggestedCents === null ? "no offers" : `$${dollars(s.suggestedCents)} (${offers.length} offers)`);
+  const tag = s.flags.includes("at_format_floor") ? `, ${format} minimum` : s.basis === "format_floor" ? `, no offers: ${format} minimum` : "";
+  console.log(s.suggestedCents === null ? "no offers" : `$${dollars(s.suggestedCents)} (${offers.length} offers${tag})${record.title ? `  ${String(record.title).slice(0, 50)}` : ""}`);
   for (const err of errors) console.log(`    ERROR ${err}`);
 }
 
-const columns = ["isbn", "title", "authors", "condition", "suggested", "verdict", "your_price", "list_price", "my_price", "diff_pct", "within_20pct", "offer_low", "offer_high", "basis", "amazon_offers", "ebay_offers", "flags", "error"];
+const columns = ["isbn", "title", "authors", "format", "binding", "condition", "suggested", "verdict", "your_price", "list_price", "my_price", "diff_pct", "within_20pct", "offer_low", "offer_high", "basis", "amazon_offers", "ebay_offers", "flags", "error"];
 writeFileSync(outputPath, toCsv(columns, out));
 
 const compared = out.filter((r) => r.within_20pct === "yes" || r.within_20pct === "no");
@@ -116,7 +123,8 @@ const within = compared.filter((r) => r.within_20pct === "yes").length;
 const rate = compared.length ? within / compared.length : 0;
 console.log(`\nWrote ${outputPath}`);
 console.log(`Rows: ${out.length}.${compared.length ? ` Compared with my_price: ${compared.length}. Within 20%: ${within} (${(rate * 100).toFixed(1)}%).` : ""}`);
-console.log(`No offers: ${out.filter((r) => r.basis === "none").length}. Few offers (median used): ${out.filter((r) => r.basis === "median").length}.`);
+const flagged = (f: string) => out.filter((r) => String(r.flags ?? "").split(" ").includes(f)).length;
+console.log(`At format minimum: ${flagged("at_format_floor")}. No offers: ${flagged("no_offers")}. Few offers (median used): ${out.filter((r) => r.basis === "median").length}. Format unknown: ${flagged("format_unknown")}.`);
 if (compared.length) console.log(rate >= PASS_RATE ? "my_price comparison: PASS" : "my_price comparison: NOT YET");
 console.log(`\nNext: open ${outputPath}, fill in "verdict" (ok, high or low) for each row and "your_price" where it's off,`);
 console.log(`then run: npm run pricing:score -- ${outputPath}`);
