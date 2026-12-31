@@ -93,16 +93,23 @@ $("stop").onclick = () => {
   stream?.getTracks().forEach((t) => t.stop());
 };
 
-// Keyboard-wedge scanners type the digits fast and press Enter.
+// Keyboard-wedge scanners type the digits fast and press Enter. People type
+// about 150-300 ms per key; scanners send a key every few milliseconds to ~60 ms.
 let wedgeStart = null;
+let lastKey = null;
 $("wedge").addEventListener("keydown", (e) => {
-  if (wedgeStart === null) wedgeStart = performance.now();
+  const now = performance.now();
+  if (wedgeStart === null) wedgeStart = now;
   if (e.key === "Enter") {
     const code = e.target.value.trim();
-    const ms = performance.now() - wedgeStart;
-    if (code) record(code, /^\d{13}$/.test(code) ? "ean_13" : "text", ms < 300 ? "scanner" : "typed", null);
+    const ms = (lastKey ?? now) - wedgeStart;
+    const perKey = code.length > 1 ? ms / (code.length - 1) : Infinity;
+    if (code) record(code, /^\d{13}$/.test(code) ? "ean_13" : "text", perKey < 80 ? "scanner" : "typed", ms);
     e.target.value = "";
     wedgeStart = null;
+    lastKey = null;
+  } else {
+    lastKey = now;
   }
 });
 
