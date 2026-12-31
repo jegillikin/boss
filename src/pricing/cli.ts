@@ -4,9 +4,10 @@
  *   npm run pricing -- [input.csv] [output.csv]
  *
  * Input columns: isbn, condition (new|fine|very_good|good|fair|poor), my_price (dollars, optional)
- * Writes one row per ISBN with metadata, offer counts, the suggested price and
- * its difference from my_price, then prints the pass rate.
- * Pass: suggestion within 20% of my_price for at least 80% of rows that have both.
+ * Writes a review sheet: one row per ISBN with metadata, offers and the suggested
+ * price, plus empty "verdict" (ok | high | low) and "your_price" columns to fill in.
+ * Then run `npm run pricing:score` on the filled-in sheet.
+ * If my_price is given, the old within-20% comparison is also printed.
  */
 import { readFileSync, writeFileSync } from "node:fs";
 import { parseCsv, toCsv } from "../lib/csv.ts";
@@ -105,13 +106,15 @@ for (const [i, row] of rows.entries()) {
   for (const err of errors) console.log(`    ERROR ${err}`);
 }
 
-const columns = ["isbn", "title", "authors", "condition", "list_price", "my_price", "suggested", "diff_pct", "within_20pct", "offer_low", "offer_high", "basis", "amazon_offers", "ebay_offers", "flags", "error"];
+const columns = ["isbn", "title", "authors", "condition", "suggested", "verdict", "your_price", "list_price", "my_price", "diff_pct", "within_20pct", "offer_low", "offer_high", "basis", "amazon_offers", "ebay_offers", "flags", "error"];
 writeFileSync(outputPath, toCsv(columns, out));
 
 const compared = out.filter((r) => r.within_20pct === "yes" || r.within_20pct === "no");
 const within = compared.filter((r) => r.within_20pct === "yes").length;
 const rate = compared.length ? within / compared.length : 0;
 console.log(`\nWrote ${outputPath}`);
-console.log(`Rows: ${out.length}. Compared with my_price: ${compared.length}. Within 20%: ${within} (${(rate * 100).toFixed(1)}%).`);
+console.log(`Rows: ${out.length}.${compared.length ? ` Compared with my_price: ${compared.length}. Within 20%: ${within} (${(rate * 100).toFixed(1)}%).` : ""}`);
 console.log(`No offers: ${out.filter((r) => r.basis === "none").length}. Few offers (median used): ${out.filter((r) => r.basis === "median").length}.`);
-console.log(compared.length ? (rate >= PASS_RATE ? "RESULT: PASS" : "RESULT: NOT YET (tune src/pricing/settings.ts and rerun)") : "RESULT: no rows with my_price to compare");
+if (compared.length) console.log(rate >= PASS_RATE ? "my_price comparison: PASS" : "my_price comparison: NOT YET");
+console.log(`\nNext: open ${outputPath}, fill in "verdict" (ok, high or low) for each row and "your_price" where it's off,`);
+console.log(`then run: npm run pricing:score -- ${outputPath}`);

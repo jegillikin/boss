@@ -22,8 +22,8 @@ npm run typecheck
 | 1 | Split tender on Square Terminal | `npm run square -- split-tender 30 10` | Square sandbox token, location, device ID |
 | 2 | Partial Square gift card payment | `npm run square -- partial-gift-card 20` | A real Terminal and a gift card worth less than $20 |
 | 3 | Selling a Square gift card from BOSS | `npm run square -- gift-card-sell 25 [GAN]` | Square sandbox token, location |
-| 4 | Amazon pricing data | `npm run pricing` | Amazon SP-API keys (waiting on seller account approval) |
-| 5 | Pricing on 200 sample ISBNs | `npm run pricing` | eBay keys now; Amazon when approved; ISBNdb for titles |
+| 4 | Amazon pricing data | `npm run amazon:probe -- <ISBN>` | Amazon SP-API keys |
+| 5 | Pricing review on 200 books | `npm run pricing`, then `npm run pricing:score` | Amazon and/or eBay keys; ISBNdb for titles |
 | 6 | Ghost webhooks | `npm run webhooks` | A public URL for the receiver |
 | 7 | Camera and scanner reads | `npm run scanner` | iPhone/iPad and Android on the same Wi-Fi |
 | 8 | DYMO label import | `npm run dymo:sample` | DYMO Connect and the LabelWriter 550 |
@@ -46,16 +46,21 @@ What each test proves:
 
 ### 4–5. Pricing
 
-Fill `data/sample-isbns.csv` with about 200 books from the shelves:
+Fill `data/sample-isbns.csv` with about 200 books from the shelves, a realistic mix of common and rare titles and conditions:
 
 ```csv
 isbn,condition,my_price
-9780140449136,good,6.00
+9780140449136,good,
 ```
 
-`condition` is one of `new, fine, very_good, good, fair, poor`. `my_price` is what you would charge. The three rows in the file now are examples only.
+`condition` is one of `new, fine, very_good, good, fair, poor`. Leave `my_price` empty: the store doesn't price books individually yet, and setting those prices is BOSS's job.
 
-`npm run pricing` writes `data/pricing-results.csv` and prints the share of books where the suggestion is within 20% of your price. The target is 80%. To tune, edit [src/pricing/settings.ts](src/pricing/settings.ts) (trim %, condition multipliers, market factor, shipping allowance, minimum offers, floor, price ending) and rerun. eBay keys come from the [eBay Developers Program](https://developer.ebay.com/) (production application keys). Amazon is skipped until its keys are in `.env`.
+1. `npm run pricing` writes a review sheet, `data/pricing-results.csv`, with BOSS's suggested price for each book and the low and high offers it was built from.
+2. Open it in Numbers or Excel. For each book, put `ok`, `high` or `low` in the **verdict** column. Where it's off, put what you'd charge in **your_price**. (A your_price alone is enough; the verdict is then worked out from it.) Save as CSV.
+3. `npm run pricing:score` reports the share marked ok (target 80%) and, from your prices, suggests a new market factor and condition multipliers.
+4. Edit [src/pricing/settings.ts](src/pricing/settings.ts) (trim %, condition multipliers, market factor, shipping allowance, minimum offers, floor, price ending), then price and review a **fresh** batch of books to confirm. Rescoring the same books overstates the result.
+
+eBay keys come from the [eBay Developers Program](https://developer.ebay.com/) (production application keys). Amazon is used when its keys are in `.env`. `npm run amazon:probe -- <ISBN>` shows Amazon's raw reply for one book if anything looks wrong.
 
 ### 6. Ghost webhooks
 
