@@ -4,10 +4,10 @@ Fill in each row as tests are run. A FAIL is a useful result: the "If it fails" 
 
 | # | Test | Passes when | Date | Result | Notes |
 |---|------|-------------|------|--------|-------|
-| 1 | Split tender on Square Terminal | One order takes cash plus two Terminal card checkouts; webhooks reconcile every tender | | | |
-| 2 | Partial Square gift card payment | A short gift card authorizes its balance and the rest is collected | | | |
-| 3 | Selling a Square gift card from BOSS | BOSS activates and loads a gift card | | | |
-| 4 | Amazon Selling Partner API access | Account approved; offer lookups return used offers by condition | | | Seller account application in progress |
+| 1 | Split tender on Square Terminal | One order takes cash plus two Terminal card checkouts; webhooks reconcile every tender | 2026-12-19 | PASS | |
+| 2 | Partial Square gift card payment | A short gift card authorizes its balance and the rest is collected | 2026-12-19 | PASS | Real Terminal, production |
+| 3 | Selling a Square gift card from BOSS | BOSS activates and loads a gift card | 2026-12-19 | PASS | BOSS can sell gift cards; no Square-app fallback needed |
+| 4 | Amazon Selling Partner API access | Account approved; offer lookups return used offers by condition | | | Seller account approved 2026-12-31; SP-API app next |
 | 5 | Pricing on 200 sample ISBNs | Suggestion within 20% of my price for at least 80% of books | | | Settings used: |
 | 6 | Ghost sign-in and webhooks | A test paid member's webhook arrives with email, tier and status | | | |
 | 7 | Camera scanning | EAN-13 median read under 1 s on iPhone Safari and Android Chrome | | | Devices: |
