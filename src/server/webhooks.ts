@@ -61,8 +61,15 @@ app.post("/webhooks/ghost", async (req) => {
   }
   // Ghost's signature header is logged, not enforced, in Phase 0.
   log({ source: "ghost", signature: req.headers["x-ghost-signature"] ?? null, payload });
-  const m = (payload as { member?: { current?: { email?: string; status?: string } } })?.member?.current;
-  console.log(`  Ghost webhook logged${m ? `: ${m.email ?? "?"} (${m.status ?? "?"})` : ""}`);
+  // On "member deleted", Ghost sends an empty current and the member under previous.
+  type GhostMember = { email?: string; status?: string; tiers?: { name?: string }[] };
+  const member = (payload as { member?: { current?: GhostMember; previous?: GhostMember } })?.member;
+  const deleted = !!member && !member.current?.email && !!member.previous?.email;
+  const m = deleted ? member!.previous! : member?.current;
+  const tiers = m?.tiers?.map((t) => t.name).filter(Boolean).join(", ");
+  console.log(
+    `  Ghost webhook logged${m ? `: ${deleted ? "DELETED " : ""}${m.email ?? "?"} (${m.status ?? "?"}${tiers ? `; tiers: ${tiers}` : ""})` : ""}`,
+  );
   return { ok: true };
 });
 
