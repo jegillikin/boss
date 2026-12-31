@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { isbn10To13, isbn13To10, parseIsbn } from "./isbn.ts";
+import { isbn10To13, isbn13To10, parseIsbn, splitAddon } from "./isbn.ts";
 
 test("converts between ISBN-10 and ISBN-13", () => {
   assert.equal(isbn10To13("0140449132"), "9780140449136");
@@ -21,4 +21,11 @@ test("979 ISBNs have no ISBN-10; invalid input is rejected", () => {
 
 test("restores a leading zero dropped by a spreadsheet", () => {
   assert.deepEqual(parseIsbn("801025540"), { isbn13: "9780801025549", isbn10: "0801025540" });
+});
+
+test("a scanned price add-on is split off the ISBN", () => {
+  assert.deepEqual(splitAddon("9781943548507 52195"), { isbn: "9781943548507", addon: "52195", listPriceCents: 2195 });
+  assert.equal(splitAddon("9781943548507 59999").listPriceCents, null);
+  assert.equal(splitAddon("9780316565103").addon, null);
+  assert.deepEqual(parseIsbn("9781943548507 52195"), { isbn13: "9781943548507", isbn10: "1943548501" });
 });
