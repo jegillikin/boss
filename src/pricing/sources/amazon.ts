@@ -55,16 +55,35 @@ interface SpOffer {
   Shipping?: { Amount: number; CurrencyCode: string };
 }
 
+/** Minimum gap between calls. Amazon's documented rate is 0.5/s, but new accounts can be slower. */
+const MIN_GAP_MS = 2500;
+/** Waits before each retry after HTTP 429 (QuotaExceeded). */
+const RETRY_WAITS_MS = [5_000, 15_000, 30_000];
+
+/** One paced call, retried on 429 with growing waits. */
+async function pacedGet<T>(url: string): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    const wait = MIN_GAP_MS - (Date.now() - lastCall);
+    if (wait > 0) await sleep(wait);
+    lastCall = Date.now();
+    try {
+      return await fetchJson<T>(url, { headers: { "x-amz-access-token": await lwaToken() } });
+    } catch (e) {
+      const retryIn = RETRY_WAITS_MS[attempt];
+      if (e instanceof HttpError && e.status === 429 && retryIn !== undefined) {
+        await sleep(retryIn);
+        continue;
+      }
+      throw e;
+    }
+  }
+}
+
 async function fetchCondition(asin: string, condition: "New" | "Used"): Promise<Offer[]> {
-  const wait = 2100 - (Date.now() - lastCall);
-  if (wait > 0) await sleep(wait);
-  lastCall = Date.now();
   const market = process.env.AMAZON_MARKETPLACE_ID || "ATVPDKIKX0DER";
-  const url = `https://sellingpartnerapi-na.amazon.com/products/pricing/v0/items/${asin}/offers?MarketplaceId=${market}&ItemCondition=${condition}`;
+  const url = `${AMAZON_HOST}/products/pricing/v0/items/${asin}/offers?MarketplaceId=${market}&ItemCondition=${condition}`;
   try {
-    const data = await fetchJson<{ payload?: { Offers?: SpOffer[] } }>(url, {
-      headers: { "x-amz-access-token": await lwaToken() },
-    });
+    const data = await pacedGet<{ payload?: { Offers?: SpOffer[] } }>(url);
     const offers: Offer[] = [];
     for (const o of data.payload?.Offers ?? []) {
       const c = mapSubCondition(condition, o.SubCondition);

@@ -47,5 +47,5 @@ for (const condition of ["Used", "New"] as const) {
   } catch {
     console.log(text.slice(0, 1500));
   }
-  await new Promise((r) => setTimeout(r, 2100));
+  await new Promise((r) => setTimeout(r, 5000));
 }
