@@ -25,7 +25,7 @@ npm run typecheck
 | 4 | Amazon pricing data | `npm run amazon:probe -- <ISBN>` | Amazon SP-API keys |
 | 5 | Pricing review on 200 books | `npm run pricing`, then `npm run pricing:score` | Amazon and/or eBay keys; ISBNdb for titles |
 | 6 | Ghost webhooks | `npm run webhooks` | A public URL for the receiver |
-| 7 | Camera and scanner reads | `npm run scanner` | iPhone/iPad and Android on the same Wi-Fi |
+| 7 | Camera and scanner reads | `npm run scanner:tunnel` + `cloudflared` | `brew install cloudflared`; or a Cloudron Surfer app |
 | 8 | DYMO label import | `npm run dymo:sample` | DYMO Connect and the LabelWriter 550 |
 
 `npm run schema:check` also loads the first draft database schema ([db/schema.sql](db/schema.sql)) into an in-memory PostgreSQL and checks the store-credit and consignment ledgers balance.
@@ -72,7 +72,13 @@ Join a paid tier with a test email and confirm the payload arrives with the memb
 
 ### 7. Scanner
 
-`npm run scanner` serves the test page over HTTPS on your local network (accept the self-signed certificate warning once per device). Open the printed `https://<your-mac-ip>:5173` address on each phone and tablet, press **Start camera**, then **Next book** before each barcode. The page reports the median read time and PASS when it is under 1 second. The text field tests a USB or Bluetooth scanner. **Copy results** puts the reads on the clipboard for RESULTS.md.
+Phones only allow the camera on pages served over HTTPS, and recent iOS Safari refuses self-signed certificates ("the network connection was lost"). Use one of these:
+
+- **Cloudflare tunnel (iPhone and iPad):** install once with `brew install cloudflared`. In one Terminal tab run `npm run scanner:tunnel`; in a second run `cloudflared tunnel --url http://localhost:5173`. Open the `https://…trycloudflare.com` address it prints on each device. The address changes every time and stops working when you quit.
+- **Cloudron static site:** `npm run scanner:build`, then upload the contents of `dist/scanner` to a Surfer app on Cloudron. It gets a real certificate and stays up.
+- **Local network (Android only):** `npm run scanner`, open the printed `https://<your-mac-ip>:5173` address and accept the certificate warning.
+
+Press **Start camera**, then **Next book** before each barcode. The page reports the median read time and PASS when it is under 1 second. The text field tests a USB or Bluetooth scanner. **Copy results** puts the reads on the clipboard for RESULTS.md.
 
 ### 8. DYMO labels
 

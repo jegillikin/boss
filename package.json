@@ -18,7 +18,8 @@
     "scanner": "vite scanner --host",
     "scanner:build": "vite build scanner --outDir ../dist/scanner --emptyOutDir",
     "amazon:probe": "node --env-file-if-exists=.env --import tsx src/pricing/amazon-probe.ts",
-    "pricing:score": "node --import tsx src/pricing/score.ts"
+    "pricing:score": "node --import tsx src/pricing/score.ts",
+    "scanner:tunnel": "SCANNER_TUNNEL=1 vite scanner"
   },
   "dependencies": {
     "fastify": "^5.2.0"
