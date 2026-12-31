@@ -55,7 +55,7 @@ isbn,condition,my_price
 
 `condition` is one of `new, fine, very_good, good, fair, poor`. `my_price` is what you would charge. The three rows in the file now are examples only.
 
-`npm run pricing` writes `data/pricing-results.csv` and prints the share of books where the suggestion is within 20% of your price. The target is 80%. To tune, edit [src/pricing/settings.ts](src/pricing/settings.ts) (trim %, condition multipliers, market factor, minimum offers, floor, price ending) and rerun. eBay keys come from the [eBay Developers Program](https://developer.ebay.com/) (production application keys). Amazon is skipped until its keys are in `.env`.
+`npm run pricing` writes `data/pricing-results.csv` and prints the share of books where the suggestion is within 20% of your price. The target is 80%. To tune, edit [src/pricing/settings.ts](src/pricing/settings.ts) (trim %, condition multipliers, market factor, shipping allowance, minimum offers, floor, price ending) and rerun. eBay keys come from the [eBay Developers Program](https://developer.ebay.com/) (production application keys). Amazon is skipped until its keys are in `.env`.
 
 ### 6. Ghost webhooks
 

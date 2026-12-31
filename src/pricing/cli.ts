@@ -92,6 +92,8 @@ for (const [i, row] of rows.entries()) {
     amazon_offers: offers.filter((o) => o.source === "amazon").length,
     ebay_offers: offers.filter((o) => o.source === "ebay").length,
     basis: s.basis,
+    offer_low: dollars(s.lowCents),
+    offer_high: dollars(s.highCents),
     suggested: dollars(s.suggestedCents),
     diff_pct: diff === null ? "" : (diff * 100).toFixed(1),
     within_20pct: diff === null ? "" : Math.abs(diff) <= TOLERANCE ? "yes" : "no",
@@ -103,7 +105,7 @@ for (const [i, row] of rows.entries()) {
   for (const err of errors) console.log(`    ERROR ${err}`);
 }
 
-const columns = ["isbn", "title", "authors", "condition", "list_price", "my_price", "suggested", "diff_pct", "within_20pct", "basis", "amazon_offers", "ebay_offers", "flags", "error"];
+const columns = ["isbn", "title", "authors", "condition", "list_price", "my_price", "suggested", "diff_pct", "within_20pct", "offer_low", "offer_high", "basis", "amazon_offers", "ebay_offers", "flags", "error"];
 writeFileSync(outputPath, toCsv(columns, out));
 
 const compared = out.filter((r) => r.within_20pct === "yes" || r.within_20pct === "no");

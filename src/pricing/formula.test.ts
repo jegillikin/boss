@@ -9,6 +9,7 @@ const flat: PricingSettings = {
   conditionMultipliers: { new: 1, fine: 1, very_good: 1, good: 1, fair: 1, poor: 1 },
   floorCents: 0,
   priceEnding: "none",
+  shippingAllowanceCents: 0,
 };
 
 const offer = (dollars: number, condition: StoreCondition = "good", shipping = 0): Offer => ({
@@ -73,9 +74,9 @@ test("offers in other conditions are normalised, then scaled to the item's condi
   const s = defaultPricingSettings;
   // Five Very Good offers at $11.50 = $10.00 Good-equivalent each
   const offers = Array.from({ length: 5 }, () => offer(11.5, "very_good"));
-  const good = suggestPrice(offers, "good", { ...s, floorCents: 0 });
+  const good = suggestPrice(offers, "good", { ...s, floorCents: 0, shippingAllowanceCents: 0 });
   assert.equal(good.suggestedCents, 1000);
-  const fair = suggestPrice(offers, "fair", { ...s, floorCents: 0 });
+  const fair = suggestPrice(offers, "fair", { ...s, floorCents: 0, shippingAllowanceCents: 0 });
   assert.equal(fair.suggestedCents, 800);
 });
 
@@ -89,4 +90,19 @@ test("floor holds and is flagged", () => {
   const r = suggestPrice(offers, "good", { ...flat, floorCents: 300 });
   assert.equal(r.suggestedCents, 300);
   assert.ok(r.flags.includes("at_floor"));
+});
+
+test("shipping allowance treats paid-shipping and free-shipping offers alike", () => {
+  // $7.01 + $3.99 shipping and $11.00 with free shipping are the same $11.00 landed; minus $3.99 = $7.01
+  const offers = [offer(7.01, "good", 3.99), offer(11, "good", 0), offer(7.01, "good", 3.99), offer(11, "good"), offer(7.01, "good", 3.99)];
+  const r = suggestPrice(offers, "good", { ...flat, shippingAllowanceCents: 399 });
+  assert.equal(r.suggestedCents, 701);
+  assert.equal(r.lowCents, 701);
+  assert.equal(r.highCents, 701);
+});
+
+test("allowance never drives an offer to zero or below", () => {
+  const offers = Array.from({ length: 5 }, () => offer(0.01, "good", 3.99));
+  const r = suggestPrice(offers, "good", { ...flat, shippingAllowanceCents: 500 });
+  assert.equal(r.lowCents, 1);
 });

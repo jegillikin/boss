@@ -15,6 +15,7 @@ export const defaultPricingSettings: PricingSettings = {
     poor: 0.6,
   },
   marketFactor: 1.0,
+  shippingAllowanceCents: 399,
   minOffers: 5,
   floorCents: 300,
   priceEnding: "half",

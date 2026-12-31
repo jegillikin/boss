@@ -17,6 +17,12 @@ export interface PricingSettings {
   conditionMultipliers: Record<StoreCondition, number>;
   /** Corrects for seeing only the lowest offers. 1.0 = no change. */
   marketFactor: number;
+  /**
+   * Subtracted from each offer's price + shipping, because an in-store buyer
+   * pays no shipping. 399 matches Amazon's standard used-book shipping credit.
+   * Set 0 to price against full landed cost.
+   */
+  shippingAllowanceCents: number;
   /** Fewer offers than this: use the median and flag the row. */
   minOffers: number;
   /** Lowest price BOSS will suggest, in cents. */
@@ -32,5 +38,8 @@ export interface PriceSuggestion {
   basis: "trimmed_mean" | "median" | "none";
   offerCount: number;
   usedCount: number;
+  /** Lowest and highest offer after the shipping allowance, before condition scaling. */
+  lowCents: number | null;
+  highCents: number | null;
   flags: PricingFlag[];
 }

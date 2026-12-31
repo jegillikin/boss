@@ -27,7 +27,8 @@ export function roundToEnding(cents: number, ending: PricingSettings["priceEndin
 /**
  * Suggest a price for one copy.
  *
- * Every offer's landed price (price + shipping) is first converted to a
+ * Every offer's landed price (price + shipping, minus the shipping allowance
+ * an in-store buyer doesn't pay) is first converted to a
  * "good"-condition equivalent using the condition multipliers, so offers in
  * any condition can be pooled. The pooled values are trimmed and averaged,
  * then scaled to the item's own condition and the market factor, rounded,
@@ -40,11 +41,13 @@ export function suggestPrice(
 ): PriceSuggestion {
   const flags: PricingFlag[] = [];
   if (offers.length === 0) {
-    return { suggestedCents: null, basis: "none", offerCount: 0, usedCount: 0, flags: ["no_offers"] };
+    return { suggestedCents: null, basis: "none", offerCount: 0, usedCount: 0, lowCents: null, highCents: null, flags: ["no_offers"] };
   }
 
   const m = settings.conditionMultipliers;
-  const goodEquivalent = offers.map((o) => (o.priceCents + o.shippingCents) / m[o.condition]);
+  // An in-store buyer pays no shipping: take the allowance off each offer (never below 1 cent).
+  const inStore = offers.map((o) => Math.max(1, o.priceCents + o.shippingCents - settings.shippingAllowanceCents));
+  const goodEquivalent = offers.map((o, i) => inStore[i]! / m[o.condition]);
 
   let centre: number;
   let used: number;
@@ -66,5 +69,13 @@ export function suggestPrice(
     cents = settings.floorCents;
     flags.push("at_floor");
   }
-  return { suggestedCents: cents, basis, offerCount: offers.length, usedCount: used, flags };
+  return {
+    suggestedCents: cents,
+    basis,
+    offerCount: offers.length,
+    usedCount: used,
+    lowCents: Math.min(...inStore),
+    highCents: Math.max(...inStore),
+    flags,
+  };
 }
