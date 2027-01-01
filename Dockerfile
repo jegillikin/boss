@@ -1,5 +1,5 @@
 # BOSS for Cloudron.
-#   cloudron build && cloudron install --location boss
+#   cloudron install --location boss.jasonsbooksandcoffee.com   (builds on the server)
 # /app/code is read-only at runtime; /app/data (localstorage addon) is persistent.
 
 FROM node:22-bookworm-slim AS build

@@ -9,8 +9,7 @@ BOSS (Bookstore Operations and Sales System) runs inventory and sales for Jason'
 Needs the Cloudron CLI (`npm install -g cloudron`) signed in to your server (`cloudron login my.yourdomain`), the same way as Tribe Tracker.
 
 ```sh
-cloudron build                                   # builds the Docker image
-cloudron install --location boss.jasonsbooksandcoffee.com
+cloudron install --location boss.jasonsbooksandcoffee.com   # uploads the code; your Cloudron builds and starts it
 cloudron exec --app boss.jasonsbooksandcoffee.com -- cat /app/data/FIRST-LOGIN.txt
 ```
 
@@ -26,7 +25,7 @@ cloudron env set --app boss.jasonsbooksandcoffee.com ISBNDB_API_KEY=… \
 
 Any key left out just means that source isn't used. Without ISBNdb, titles come from Open Library and Google Books, but book formats (and so the paperback and hardcover minimums) often won't be known.
 
-To update after pulling new code: `cloudron build && cloudron update --app boss.jasonsbooksandcoffee.com`. Database changes apply automatically on start. Cloudron's backups include the database and uploaded photos.
+To update after pulling new code: `cloudron update --app boss.jasonsbooksandcoffee.com` (it rebuilds on the server; no registry or local Docker needed). Database changes apply automatically on start. Cloudron's backups include the database and uploaded photos.
 
 ## Using it
 
