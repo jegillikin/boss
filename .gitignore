@@ -5,3 +5,4 @@ data/pricing-results.csv
 data/webhooks.jsonl
 data/dymo-sample.csv
 .DS_Store
+.local-data/

@@ -1,8 +1,55 @@
-# BOSS — Phase 0 test kit
+# BOSS
 
-BOSS (Bookstore Operations and Sales System) is the custom inventory and point-of-sale app for Jason's Books & Coffee. This repo currently holds the **Phase 0 test kit**: small, standalone tests that confirm the design before Phase 1 (intake) starts. The full plan is in the BOSS spec doc.
+BOSS (Bookstore Operations and Sales System) runs inventory and sales for Jason's Books & Coffee. It's a web app (installable on Mac, iPhone, iPad and Android) packaged for Cloudron.
 
-Record each result in [RESULTS.md](RESULTS.md).
+**Status:** Phase 0 tests complete (see [RESULTS.md](RESULTS.md)). **Release 1** (intake and consignors) is in this repo: staff sign-in, intake batches with barcode and camera scanning, automatic metadata and pricing, review and commit, item search and editing, books without ISBNs, gift and café items, consignors, DYMO label CSV export, and settings. Checkout comes in Release 2.
+
+## Deploy to Cloudron
+
+Needs the Cloudron CLI (`npm install -g cloudron`) signed in to your server (`cloudron login my.yourdomain`), the same way as Tribe Tracker.
+
+```sh
+cloudron build                                   # builds the Docker image
+cloudron install --location boss.jasonsbooksandcoffee.com
+cloudron exec --app boss.jasonsbooksandcoffee.com -- cat /app/data/FIRST-LOGIN.txt
+```
+
+The last command shows the first Manager login (`manager@boss.local` and a temporary password). Sign in, set your own password (the note is then deleted), and change the sign-in email under **Staff**.
+
+Add the API keys. This restarts BOSS:
+
+```sh
+cloudron env set --app boss.jasonsbooksandcoffee.com ISBNDB_API_KEY=… \
+  AMAZON_LWA_CLIENT_ID=… AMAZON_LWA_CLIENT_SECRET=… AMAZON_REFRESH_TOKEN=… \
+  EBAY_CLIENT_ID=… EBAY_CLIENT_SECRET=…
+```
+
+Any key left out just means that source isn't used. Without ISBNdb, titles come from Open Library and Google Books, but book formats (and so the paperback and hardcover minimums) often won't be known.
+
+To update after pulling new code: `cloudron build && cloudron update --app boss.jasonsbooksandcoffee.com`. Database changes apply automatically on start. Cloudron's backups include the database and uploaded photos.
+
+## Using it
+
+- **Intake:** start a batch, set condition, location and consignor in the scan bar (they stick until changed), then scan with a USB scanner or tap **Camera** on a phone. Each row fills in its title and price within seconds. Fix anything in place, then **Commit batch** and **Download CSV for DYMO**.
+- **Books BOSS can't find:** a row says "Not found: add a title" and shows fields to type it in. An ISBN with a wrong check digit offers "Add it anyway".
+- **Gift and café items:** **Add item by hand**. They get G and C SKUs.
+- **Install as an app:** open BOSS in Safari and choose Share → Add to Home Screen (iPhone, iPad), or Install in Chrome (Android, Mac).
+
+## Local development
+
+```sh
+npm install
+npm run dev        # API on :8000, with an in-process database in .local-data/
+npm run web:dev    # web app on :5174, forwarding to the API
+npm test           # unit and API tests
+npm run typecheck
+```
+
+The first `npm run dev` prints a Manager login. Keys in `.env` (see `.env.example`) enable live lookups.
+
+# Phase 0 test kit
+
+The Phase 0 tests remain here for re-running. Their results are in [RESULTS.md](RESULTS.md).
 
 ## Setup
 

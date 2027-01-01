@@ -20,6 +20,8 @@ export interface AppOptions {
   worker: IntakeWorker;
   /** Writable folder for uploaded photos (Cloudron: /app/data/photos). */
   photoDir: string;
+  /** Deleted once the Manager replaces the temporary password. */
+  firstLoginFile?: string;
   logger?: boolean;
 }
 
@@ -41,7 +43,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
     return { ok: true };
   });
 
-  authRoutes(app, opts.db);
+  authRoutes(app, opts.db, opts.firstLoginFile);
   intakeRoutes(app, opts.db, opts.worker);
   itemRoutes(app, opts.db, opts.photoDir);
   adminRoutes(app, opts.db);

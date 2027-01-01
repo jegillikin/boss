@@ -8,7 +8,7 @@
     "node": ">=20.6"
   },
   "scripts": {
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p web",
     "test": "node --import tsx --test \"src/**/*.test.ts\"",
     "pricing": "node --env-file-if-exists=.env --import tsx src/pricing/cli.ts",
     "square": "node --env-file-if-exists=.env --import tsx src/square/cli.ts",
@@ -19,7 +19,12 @@
     "scanner:build": "vite build scanner --outDir ../dist/scanner --emptyOutDir",
     "amazon:probe": "node --env-file-if-exists=.env --import tsx src/pricing/amazon-probe.ts",
     "pricing:score": "node --import tsx src/pricing/score.ts",
-    "scanner:tunnel": "SCANNER_TUNNEL=1 vite scanner"
+    "scanner:tunnel": "SCANNER_TUNNEL=1 vite scanner",
+    "dev": "node --env-file-if-exists=.env --import tsx --watch src/app/main.ts",
+    "start": "node --import tsx src/app/main.ts",
+    "web:dev": "vite --config web/vite.config.ts",
+    "web:build": "vite build --config web/vite.config.ts",
+    "build": "npm run web:build"
   },
   "dependencies": {
     "@fastify/cookie": "^11.1.6",

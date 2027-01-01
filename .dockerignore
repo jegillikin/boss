@@ -1,0 +1,8 @@
+node_modules
+dist
+.env
+.local-data
+data/*.jsonl
+data/pricing-results.csv
+data/dymo-sample.csv
+.git

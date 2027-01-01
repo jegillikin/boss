@@ -204,3 +204,13 @@ test("roles: a Sales clerk can search but not run intake", async () => {
   assert.equal((await call("POST", "/api/batches", {}, c)).status, 403);
   assert.equal((await call("GET", "/api/staff", undefined, c)).status, 403);
 });
+
+test("the Manager can change a staff email, but not to one in use", async () => {
+  const list = (await call("GET", "/api/staff")).json.staff;
+  const me = list.find((s: { email: string }) => s.email === "jason@example.com");
+  assert.equal((await call("PATCH", `/api/staff/${me.id}`, { email: "clerk@example.com" })).status, 409);
+  assert.equal((await call("PATCH", `/api/staff/${me.id}`, { email: "not-an-email" })).status, 400);
+  assert.equal((await call("PATCH", `/api/staff/${me.id}`, { email: "Jason@JasonsBooks.example" })).status, 200);
+  const after = (await call("GET", "/api/staff")).json.staff;
+  assert.ok(after.some((s: { email: string }) => s.email === "jason@jasonsbooks.example"));
+});

@@ -12,12 +12,13 @@ import {
 import type { Db } from "../db.ts";
 import { body, bool, idParam, str } from "../http.ts";
 import { randomBytes } from "node:crypto";
+import { rmSync } from "node:fs";
 
 // Slow down password guessing: 10 failures per email+IP per 15 minutes.
 const failures = new Map<string, { n: number; until: number }>();
 const WINDOW_MS = 15 * 60_000;
 
-export function authRoutes(app: FastifyInstance, db: Db) {
+export function authRoutes(app: FastifyInstance, db: Db, firstLoginFile?: string) {
   app.post("/api/auth/login", async (req, reply) => {
     const b = body(req.body);
     const email = (str(b, "email", { required: true }) ?? "").toLowerCase();
@@ -66,6 +67,8 @@ export function authRoutes(app: FastifyInstance, db: Db) {
     const { rows } = await db.query<{ password_hash: string }>("SELECT password_hash FROM staff_user WHERE id = $1", [req.staff!.id]);
     if (!rows[0] || !(await verifyPassword(current, rows[0].password_hash))) throw new HttpProblem(400, "Current password is wrong.");
     await db.query("UPDATE staff_user SET password_hash = $2, must_change_password = false WHERE id = $1", [req.staff!.id, await hashPassword(next)]);
+    // The first-start note holds a temporary password; it's no longer needed.
+    if (firstLoginFile && req.staff!.is_manager) rmSync(firstLoginFile, { force: true });
     // Sign out other devices.
     await db.query("DELETE FROM staff_session WHERE staff_id = $1 AND token_hash <> encode(sha256(convert_to($2, 'UTF8')), 'hex')", [
       req.staff!.id,
@@ -109,8 +112,13 @@ export function authRoutes(app: FastifyInstance, db: Db) {
     if (id === req.staff!.id && (b.is_manager === false || b.active === false)) {
       throw new HttpProblem(400, "You can't remove your own Manager role or deactivate yourself.");
     }
+    const email = str(b, "email", { max: 200 })?.toLowerCase();
+    if (email !== undefined && (email === null || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email))) {
+      throw new HttpProblem(400, "That email address doesn't look right.");
+    }
     const fields = {
       name: str(b, "name", { max: 100 }) ?? undefined,
+      email: email ?? undefined,
       is_manager: bool(b, "is_manager"),
       is_inventory: bool(b, "is_inventory"),
       is_sales: bool(b, "is_sales"),
@@ -118,7 +126,12 @@ export function authRoutes(app: FastifyInstance, db: Db) {
     };
     const entries = Object.entries(fields).filter(([, v]) => v !== undefined);
     if (entries.length) {
-      await db.query(`UPDATE staff_user SET ${entries.map(([k], i) => `${k} = $${i + 2}`).join(", ")} WHERE id = $1`, [id, ...entries.map(([, v]) => v)]);
+      try {
+        await db.query(`UPDATE staff_user SET ${entries.map(([k], i) => `${k} = $${i + 2}`).join(", ")} WHERE id = $1`, [id, ...entries.map(([, v]) => v)]);
+      } catch (e) {
+        if (String((e as Error).message).includes("staff_user_email_key")) throw new HttpProblem(409, "Another staff account already uses that email.");
+        throw e;
+      }
     }
     if (fields.active === false) await db.query("DELETE FROM staff_session WHERE staff_id = $1", [id]);
     let temporaryPassword: string | undefined;

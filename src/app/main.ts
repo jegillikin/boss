@@ -32,7 +32,7 @@ if (temp) {
 }
 
 const worker = new IntakeWorker({ db, metadata: lookupMetadata, prices: liveSources, log: (m) => console.log(m) });
-const app = await buildApp({ db, worker, photoDir: join(dataDir, "photos"), logger: true });
+const app = await buildApp({ db, worker, photoDir: join(dataDir, "photos"), firstLoginFile: join(dataDir, "FIRST-LOGIN.txt"), logger: true });
 
 const port = Number(process.env.PORT || 8000);
 await app.listen({ port, host: "0.0.0.0" });

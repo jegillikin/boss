@@ -1,0 +1,462 @@
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { Link, useParams } from "react-router-dom";
+import {
+  ApiError,
+  CONDITIONS,
+  FLAG_LABELS,
+  del,
+  money,
+  parseMoney,
+  patch,
+  post,
+  type Batch,
+  type Condition,
+  type Consignor,
+  type Item,
+} from "../api.ts";
+import { useData } from "../hooks.ts";
+import { CameraScanner } from "../Scanner.tsx";
+
+interface BatchData {
+  batch: Batch;
+  items: Item[];
+}
+
+/** Sticky scan settings, remembered on this device between batches. */
+function useSticky<T>(key: string, initial: T) {
+  const [v, setV] = useState<T>(() => {
+    try {
+      const s = localStorage.getItem(`boss.${key}`);
+      return s ? (JSON.parse(s) as T) : initial;
+    } catch {
+      return initial;
+    }
+  });
+  const set = (x: T) => {
+    setV(x);
+    try {
+      localStorage.setItem(`boss.${key}`, JSON.stringify(x));
+    } catch {
+      /* private mode */
+    }
+  };
+  return [v, set] as const;
+}
+
+export function BatchPage() {
+  const id = Number(useParams().id);
+  const { data, error, reload, setData } = useData<BatchData>(`/api/batches/${id}`);
+  const consignors = useData<{ consignors: Consignor[] }>("/api/consignors").data?.consignors.filter((c) => c.active) ?? [];
+  const committed = data?.batch.status === "committed";
+
+  // Refresh while lookups are running.
+  useEffect(() => {
+    if (!data?.batch.pending_count) return;
+    const t = setInterval(reload, 2000);
+    return () => clearInterval(t);
+  }, [data?.batch.pending_count, reload]);
+
+  const replaceItem = useCallback(
+    (item: Item) => setData((d) => (d ? { ...d, items: d.items.map((i) => (i.id === item.id ? item : i)) } : d)),
+    [setData],
+  );
+
+  if (error) return <p className="error">{error}</p>;
+  if (!data) return <p className="muted">Loading…</p>;
+  const { batch, items } = data;
+
+  return (
+    <>
+      <p>
+        <Link to="/intake">← Intake</Link>
+      </p>
+      <div className="row between">
+        <h1>{batch.name || `Batch ${batch.id}`}</h1>
+        <span className="muted">
+          {batch.item_count} items · {money(batch.draft_value)} in drafts
+          {batch.pending_count ? ` · looking up ${batch.pending_count}…` : ""}
+        </span>
+      </div>
+
+      {!committed && <ScanBar batchId={id} consignors={consignors} onAdded={reload} />}
+
+      <table className="items">
+        <thead>
+          <tr>
+            <th></th>
+            <th>SKU</th>
+            <th>Title</th>
+            <th>Condition</th>
+            <th className="num">Price</th>
+            <th>Market</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody>
+          {items.map((it) => (
+            <ItemRow key={it.id} item={it} editable={!committed && it.status === "draft"} onChange={replaceItem} onDeleted={reload} />
+          ))}
+          {!items.length && (
+            <tr>
+              <td colSpan={7} className="muted">
+                Scan a barcode to add the first book.
+              </td>
+            </tr>
+          )}
+        </tbody>
+      </table>
+
+      <div className="row wrap">
+        <LabelExport batchId={id} />
+        {!committed && <CommitPanel batchId={id} items={items} pending={batch.pending_count} onDone={reload} />}
+      </div>
+    </>
+  );
+}
+
+function ScanBar({ batchId, consignors, onAdded }: { batchId: number; consignors: Consignor[]; onAdded: () => void }) {
+  const [code, setCode] = useState("");
+  const [condition, setCondition] = useSticky<Condition>("condition", "good");
+  const [area, setArea] = useSticky<string>("area", "floor");
+  const [shelf, setShelf] = useSticky<string>("shelf", "");
+  const [consignorId, setConsignorId] = useState<string>("");
+  const [camera, setCamera] = useState(false);
+  const [message, setMessage] = useState<{ text: string; kind: "ok" | "error"; force?: string } | null>(null);
+  const input = useRef<HTMLInputElement>(null);
+
+  const scan = async (raw: string, force = false) => {
+    const c = raw.trim();
+    if (!c) return;
+    try {
+      const { item } = await post<{ item: Item }>(`/api/batches/${batchId}/scan`, {
+        code: c,
+        condition,
+        location_area: area || null,
+        location_shelf: shelf || null,
+        consignor_id: consignorId ? Number(consignorId) : null,
+        force,
+      });
+      setMessage({ text: `Added ${item.sku}${item.title && !item.title.startsWith("ISBN ") ? `: ${item.title}` : ""}`, kind: "ok" });
+      onAdded();
+    } catch (e) {
+      const err = e as ApiError;
+      setMessage({ text: err.message, kind: "error", force: err.status === 422 ? c : undefined });
+    } finally {
+      setCode("");
+      input.current?.focus();
+    }
+  };
+
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    scan(code);
+  };
+
+  return (
+    <div className="card scanbar">
+      <form className="row wrap" onSubmit={submit}>
+        <input
+          ref={input}
+          className="scan"
+          inputMode="numeric"
+          autoFocus
+          placeholder="Scan or type an ISBN, then Enter"
+          value={code}
+          onChange={(e) => setCode(e.target.value)}
+        />
+        <select value={condition} onChange={(e) => setCondition(e.target.value as Condition)} aria-label="Condition">
+          {CONDITIONS.map((c) => (
+            <option key={c.value} value={c.value}>
+              {c.label}
+            </option>
+          ))}
+        </select>
+        <select value={area} onChange={(e) => setArea(e.target.value)} aria-label="Location">
+          <option value="floor">Sales floor</option>
+          <option value="back_room">Back room</option>
+          <option value="">No location</option>
+        </select>
+        <input className="short" placeholder="Shelf" value={shelf} onChange={(e) => setShelf(e.target.value)} />
+        <select value={consignorId} onChange={(e) => setConsignorId(e.target.value)} aria-label="Consignor">
+          <option value="">Store stock</option>
+          {consignors.map((c) => (
+            <option key={c.id} value={c.id}>
+              Consigned: {c.name}
+            </option>
+          ))}
+        </select>
+        <button type="submit" className="primary">
+          Add
+        </button>
+        <button type="button" onClick={() => setCamera(!camera)}>
+          {camera ? "Hide camera" : "Camera"}
+        </button>
+      </form>
+      {message && (
+        <p className={message.kind === "error" ? "error" : "ok"}>
+          {message.text}{" "}
+          {message.force && (
+            <button className="link" onClick={() => scan(message.force!, true)}>
+              Add it anyway and enter the book by hand
+            </button>
+          )}
+        </p>
+      )}
+      {camera && <CameraScanner onCode={(c) => scan(c)} onClose={() => setCamera(false)} />}
+      <p className="muted small">Condition, location and consignor apply to each book you scan until you change them.</p>
+    </div>
+  );
+}
+
+function PriceInput({ item, onSave, disabled }: { item: Item; onSave: (cents: number | null) => void; disabled: boolean }) {
+  const [text, setText] = useState(item.price === null ? "" : (item.price / 100).toFixed(2));
+  useEffect(() => setText(item.price === null ? "" : (item.price / 100).toFixed(2)), [item.price]);
+  const commit = () => {
+    const c = parseMoney(text);
+    if (c === null && item.price === null) return;
+    if (Number.isNaN(c)) return setText(item.price === null ? "" : (item.price / 100).toFixed(2));
+    if (c !== item.price) onSave(c);
+  };
+  return (
+    <input
+      className={`price ${item.price_overridden ? "overridden" : ""}`}
+      inputMode="decimal"
+      value={text}
+      disabled={disabled}
+      placeholder={item.pricing_status === "pending" ? "…" : "$"}
+      onChange={(e) => setText(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
+      aria-label={`Price for ${item.sku}`}
+    />
+  );
+}
+
+function ItemRow({ item, editable, onChange, onDeleted }: { item: Item; editable: boolean; onChange: (i: Item) => void; onDeleted: () => void }) {
+  const [err, setErr] = useState<string | null>(null);
+  const [describing, setDescribing] = useState(item.name === "Untitled book");
+  const photo = useRef<HTMLInputElement>(null);
+
+  const save = async (body: Record<string, unknown>) => {
+    try {
+      const { item: next } = await patch<{ item: Item }>(`/api/items/${item.id}`, body);
+      onChange(next);
+      setErr(null);
+    } catch (e) {
+      setErr((e as Error).message);
+    }
+  };
+
+  const upload = async (f: File) => {
+    const fd = new FormData();
+    fd.append("photo", f);
+    try {
+      const { item: next } = await post<{ item: Item }>(`/api/items/${item.id}/photos`, fd);
+      onChange(next);
+    } catch (e) {
+      setErr((e as Error).message);
+    }
+  };
+
+  const looking = item.metadata_status === "pending";
+  const title = looking ? "Looking up…" : item.title?.startsWith("ISBN ") ? "Not found: add a title" : item.display_title;
+
+  return (
+    <>
+      <tr className={item.pricing_status === "failed" || item.metadata_status === "failed" ? "warn" : ""}>
+        <td className="thumb">
+          {item.cover ? <img src={item.cover} alt="" loading="lazy" /> : <span className="nocover" />}
+        </td>
+        <td className="mono">
+          <Link to={`/items/${item.id}`}>{item.sku}</Link>
+          {item.consignor_name && <div className="badge">{item.consignor_name}</div>}
+        </td>
+        <td>
+          <div className={looking ? "muted" : ""}>{title}</div>
+          <div className="muted small">
+            {[item.authors?.join(", "), item.format, item.pub_year, item.isbn13 ?? item.isbn_raw].filter(Boolean).join(" · ")}
+          </div>
+          {err && <div className="error small">{err}</div>}
+          {item.pricing_error && <div className="error small">Price lookup: {item.pricing_error.slice(0, 160)}</div>}
+        </td>
+        <td>
+          <select value={item.condition ?? ""} disabled={!editable} onChange={(e) => save({ condition: e.target.value })} aria-label="Condition">
+            {CONDITIONS.map((c) => (
+              <option key={c.value} value={c.value}>
+                {c.label}
+              </option>
+            ))}
+          </select>
+          <label className="small check">
+            <input type="checkbox" checked={item.rare} disabled={!editable} onChange={(e) => save({ rare: e.target.checked })} /> Rare
+          </label>
+        </td>
+        <td className="num">
+          <PriceInput item={item} disabled={!editable} onSave={(c) => save({ price: c })} />
+          {item.price_overridden && item.suggested_price !== null && (
+            <div className="small">
+              <button className="link" disabled={!editable} onClick={() => save({ price: null })}>
+                Use {money(item.suggested_price)}
+              </button>
+            </div>
+          )}
+        </td>
+        <td className="small">
+          {item.pricing_status === "pending" ? (
+            <span className="muted">Checking prices…</span>
+          ) : (
+            <>
+              {item.offer_count ? (
+                <div>
+                  {item.offer_count} offers, {money(item.offer_low)}–{money(item.offer_high)}
+                </div>
+              ) : null}
+              {item.pricing_flags.map((f) => (
+                <span key={f} className="badge">
+                  {FLAG_LABELS[f] ?? f}
+                </span>
+              ))}
+            </>
+          )}
+        </td>
+        <td>
+          {editable && (
+            <div className="actions">
+              <button className="link" onClick={() => photo.current?.click()}>
+                Photo
+              </button>
+              <input ref={photo} type="file" accept="image/*" capture="environment" hidden onChange={(e) => e.target.files?.[0] && upload(e.target.files[0])} />
+              <button
+                className="link danger"
+                onClick={async () => {
+                  if (!confirm(`Remove ${item.sku} from this batch?`)) return;
+                  await del(`/api/items/${item.id}`);
+                  onDeleted();
+                }}
+              >
+                Remove
+              </button>
+            </div>
+          )}
+        </td>
+      </tr>
+      {editable && (describing || item.title?.startsWith("ISBN ")) && (
+        <tr>
+          <td></td>
+          <td colSpan={6}>
+            <Describe item={item} onDone={(i) => (onChange(i), setDescribing(false))} />
+          </td>
+        </tr>
+      )}
+    </>
+  );
+}
+
+/** Enter a title for a book BOSS couldn't find (or whose ISBN failed its check digit). */
+function Describe({ item, onDone }: { item: Item; onDone: (i: Item) => void }) {
+  const [title, setTitle] = useState("");
+  const [authors, setAuthors] = useState("");
+  const [format, setFormat] = useState("paperback");
+  const [year, setYear] = useState("");
+  const [err, setErr] = useState<string | null>(null);
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    const a = authors.split(/[;,]/).map((s) => s.trim()).filter(Boolean);
+    try {
+      const res = item.work_id
+        ? await patch<{ item: Item }>(`/api/items/${item.id}`, { work: { title, authors: a, format, pub_year: year ? Number(year) : undefined } })
+        : await post<{ item: Item }>(`/api/items/${item.id}/describe`, { title, authors: a, format, pub_year: year ? Number(year) : undefined });
+      onDone(res.item);
+    } catch (e2) {
+      setErr((e2 as Error).message);
+    }
+  };
+  return (
+    <form className="row wrap describe" onSubmit={submit}>
+      <input placeholder="Title" value={title} onChange={(e) => setTitle(e.target.value)} required />
+      <input placeholder="Author(s), separated by ;" value={authors} onChange={(e) => setAuthors(e.target.value)} />
+      <select value={format} onChange={(e) => setFormat(e.target.value)}>
+        <option value="paperback">Paperback</option>
+        <option value="hardcover">Hardcover</option>
+        <option value="other">Other</option>
+      </select>
+      <input className="short" placeholder="Year" inputMode="numeric" value={year} onChange={(e) => setYear(e.target.value)} />
+      <button className="primary">Save title</button>
+      {err && <span className="error small">{err}</span>}
+    </form>
+  );
+}
+
+function CommitPanel({ batchId, items, pending, onDone }: { batchId: number; items: Item[]; pending: number; onDone: () => void }) {
+  const [problems, setProblems] = useState<{ sku: string; reason: string }[] | null>(null);
+  const [result, setResult] = useState<string | null>(null);
+  const drafts = items.filter((i) => i.status === "draft");
+  const commit = async (skip: boolean) => {
+    const r = await post<{ committed: number; problems: { sku: string; reason: string }[] }>(`/api/batches/${batchId}/commit`, { skip_incomplete: skip });
+    setProblems(r.problems.length ? r.problems : null);
+    setResult(r.committed ? `${r.committed} item${r.committed === 1 ? "" : "s"} added to inventory.` : null);
+    onDone();
+  };
+  return (
+    <div className="card grow">
+      <h2>Add to inventory</h2>
+      <p className="muted">
+        {drafts.length} draft{drafts.length === 1 ? "" : "s"} in this batch{pending ? `; ${pending} still looking up` : ""}.
+      </p>
+      <div className="row wrap">
+        <button className="primary" disabled={!drafts.length} onClick={() => commit(false)}>
+          Commit batch
+        </button>
+        {problems && (
+          <button onClick={() => commit(true)}>Commit the ready ones, keep the rest here</button>
+        )}
+        <button className="link" onClick={() => post(`/api/batches/${batchId}/retry`).then(onDone)}>
+          Retry failed lookups
+        </button>
+      </div>
+      {result && <p className="ok">{result}</p>}
+      {problems && (
+        <ul className="error small">
+          {problems.map((p) => (
+            <li key={p.sku}>
+              {p.sku}: {p.reason}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+export function LabelExport({ batchId, ids }: { batchId?: number; ids?: number[] }) {
+  const { data } = useData<{ templates: { id: number; name: string; fields: string[] }[]; fields: string[] }>("/api/label-templates");
+  const [templateId, setTemplateId] = useState<string>("");
+  const [bom, setBom] = useState(false);
+  const tpl = data?.templates.find((t) => String(t.id) === templateId) ?? data?.templates[1] ?? data?.templates[0];
+  if (!data || !tpl) return null;
+  const qs = new URLSearchParams({ template_id: String(tpl.id), ...(bom ? { bom: "1" } : {}) });
+  if (batchId) qs.set("batch_id", String(batchId));
+  if (ids) qs.set("ids", ids.join(","));
+  return (
+    <div className="card">
+      <h2>Labels</h2>
+      <div className="row wrap">
+        <select value={String(tpl.id)} onChange={(e) => setTemplateId(e.target.value)}>
+          {data.templates.map((t) => (
+            <option key={t.id} value={t.id}>
+              {t.name}
+            </option>
+          ))}
+        </select>
+        <a className="button" href={`/api/labels.csv?${qs}`} download>
+          Download CSV for DYMO
+        </a>
+      </div>
+      <p className="muted small">Fields: {tpl.fields.join(", ")}</p>
+      <label className="small check">
+        <input type="checkbox" checked={bom} onChange={(e) => setBom(e.target.checked)} /> Add byte-order mark (if accents print wrong)
+      </label>
+    </div>
+  );
+}
+

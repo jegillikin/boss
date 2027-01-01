@@ -1,0 +1,177 @@
+import { useState, type FormEvent } from "react";
+import { useNavigate, useSearchParams } from "react-router-dom";
+import { CONDITIONS, parseMoney, post, type Batch, type Consignor, type Item, type ProductType } from "../api.ts";
+import { useData } from "../hooks.ts";
+
+/** A book with no ISBN, or a gift or café item. */
+export function AddItemPage() {
+  const nav = useNavigate();
+  const [params] = useSearchParams();
+  const types = useData<{ productTypes: ProductType[] }>("/api/product-types").data?.productTypes ?? [];
+  const batches = useData<{ batches: Batch[] }>("/api/batches?status=open").data?.batches ?? [];
+  const consignors = useData<{ consignors: Consignor[] }>("/api/consignors").data?.consignors.filter((c) => c.active) ?? [];
+
+  const [kind, setKind] = useState<"book" | "other">("book");
+  const [batchId, setBatchId] = useState(params.get("batch") ?? "");
+  const [typeId, setTypeId] = useState("");
+  const [title, setTitle] = useState("");
+  const [authors, setAuthors] = useState("");
+  const [publisher, setPublisher] = useState("");
+  const [year, setYear] = useState("");
+  const [format, setFormat] = useState("paperback");
+  const [name, setName] = useState("");
+  const [condition, setCondition] = useState("good");
+  const [price, setPrice] = useState("");
+  const [quantity, setQuantity] = useState("1");
+  const [consignorId, setConsignorId] = useState("");
+  const [area, setArea] = useState("floor");
+  const [shelf, setShelf] = useState("");
+  const [err, setErr] = useState<string | null>(null);
+
+  const bookTypes = types.filter((t) => t.is_book);
+  const otherTypes = types.filter((t) => !t.is_book);
+  const chosenType = typeId || String((kind === "book" ? (consignorId ? types.find((t) => t.name === "Consigned Book") : bookTypes[0]) : otherTypes[0])?.id ?? "");
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    const cents = parseMoney(price);
+    if (Number.isNaN(cents)) return setErr("Price doesn't look like an amount.");
+    try {
+      const { item } = await post<{ item: Item }>("/api/items", {
+        kind,
+        batch_id: batchId ? Number(batchId) : null,
+        product_type_id: Number(chosenType),
+        title: kind === "book" ? title : undefined,
+        authors: kind === "book" ? authors.split(";").map((s) => s.trim()).filter(Boolean) : undefined,
+        publisher: kind === "book" ? publisher || null : undefined,
+        pub_year: kind === "book" && year ? Number(year) : null,
+        format: kind === "book" ? format : undefined,
+        name: kind === "other" ? name : undefined,
+        condition: kind === "book" ? condition : undefined,
+        price: cents,
+        quantity: Number(quantity) || 1,
+        consignor_id: consignorId ? Number(consignorId) : null,
+        location_area: area || null,
+        location_shelf: shelf || null,
+      });
+      nav(batchId ? `/intake/${batchId}` : `/items/${item.id}`);
+    } catch (e2) {
+      setErr((e2 as Error).message);
+    }
+  };
+
+  return (
+    <form className="card grid" onSubmit={submit}>
+      <h1 className="wide">Add an item by hand</h1>
+      <div className="wide row">
+        <label className="check">
+          <input type="radio" checked={kind === "book"} onChange={() => (setKind("book"), setTypeId(""))} /> Book without a barcode
+        </label>
+        <label className="check">
+          <input type="radio" checked={kind === "other"} onChange={() => (setKind("other"), setTypeId(""))} /> Gift or café item
+        </label>
+      </div>
+      <label>
+        Batch
+        <select value={batchId} onChange={(e) => setBatchId(e.target.value)}>
+          <option value="">None: straight into stock</option>
+          {batches.map((b) => (
+            <option key={b.id} value={b.id}>
+              {b.name || `Batch ${b.id}`}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label>
+        Type
+        <select value={chosenType} onChange={(e) => setTypeId(e.target.value)}>
+          {(kind === "book" ? bookTypes : otherTypes).map((t) => (
+            <option key={t.id} value={t.id}>
+              {t.name}
+            </option>
+          ))}
+        </select>
+      </label>
+      {kind === "book" ? (
+        <>
+          <label className="wide">
+            Title
+            <input value={title} onChange={(e) => setTitle(e.target.value)} required autoFocus />
+          </label>
+          <label className="wide">
+            Authors (separate with ;)
+            <input value={authors} onChange={(e) => setAuthors(e.target.value)} />
+          </label>
+          <label>
+            Publisher
+            <input value={publisher} onChange={(e) => setPublisher(e.target.value)} />
+          </label>
+          <label>
+            Year
+            <input inputMode="numeric" value={year} onChange={(e) => setYear(e.target.value)} />
+          </label>
+          <label>
+            Format
+            <select value={format} onChange={(e) => setFormat(e.target.value)}>
+              <option value="paperback">Paperback</option>
+              <option value="hardcover">Hardcover</option>
+              <option value="other">Other</option>
+            </select>
+          </label>
+          <label>
+            Condition
+            <select value={condition} onChange={(e) => setCondition(e.target.value)}>
+              {CONDITIONS.map((c) => (
+                <option key={c.value} value={c.value}>
+                  {c.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Consignor
+            <select value={consignorId} onChange={(e) => (setConsignorId(e.target.value), setTypeId(""))}>
+              <option value="">None (store stock)</option>
+              {consignors.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        </>
+      ) : (
+        <>
+          <label className="wide">
+            Name
+            <input value={name} onChange={(e) => setName(e.target.value)} required autoFocus placeholder="e.g. Hand-thrown mug (Crafters' Shelves)" />
+          </label>
+          <label>
+            Quantity
+            <input inputMode="numeric" value={quantity} onChange={(e) => setQuantity(e.target.value)} />
+          </label>
+        </>
+      )}
+      <label>
+        Price{batchId ? " (optional in a batch)" : ""}
+        <input inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value)} required={!batchId} />
+      </label>
+      <label>
+        Location
+        <select value={area} onChange={(e) => setArea(e.target.value)}>
+          <option value="floor">Sales floor</option>
+          <option value="back_room">Back room</option>
+          <option value="">—</option>
+        </select>
+      </label>
+      <label>
+        Shelf
+        <input value={shelf} onChange={(e) => setShelf(e.target.value)} />
+      </label>
+      <div className="wide row">
+        <button className="primary">Add item</button>
+        {err && <span className="error">{err}</span>}
+      </div>
+    </form>
+  );
+}
