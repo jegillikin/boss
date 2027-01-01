@@ -4,10 +4,9 @@ import { STORE_CONDITIONS, type StoreCondition } from "../../pricing/types.ts";
 import { HttpProblem, requireStaff } from "../auth.ts";
 import type { Db, Queryable } from "../db.ts";
 import { body, bool, idParam, int, oneOf, str } from "../http.ts";
-import { getItems, nextSku, productTypeId } from "../items.ts";
+import { checkLocation, getItems, nextSku, productTypeId } from "../items.ts";
 import type { IntakeWorker } from "../jobs.ts";
 
-const LOCATIONS = ["floor", "back_room"] as const;
 const SKU_RE = /^[BGC]\d{6}$/i;
 
 export async function batchSummary(db: Queryable, where = "true", params: unknown[] = []) {
@@ -16,7 +15,8 @@ export async function batchSummary(db: Queryable, where = "true", params: unknow
             count(i.id)::int AS item_count,
             count(i.id) FILTER (WHERE i.metadata_status = 'pending' OR i.pricing_status = 'pending')::int AS pending_count,
             count(i.id) FILTER (WHERE i.status = 'draft')::int AS draft_count,
-            coalesce(sum(i.price) FILTER (WHERE i.status = 'draft'), 0)::int AS draft_value
+            coalesce(sum(i.price * i.quantity) FILTER (WHERE i.status = 'draft'), 0)::int AS draft_value,
+            coalesce(sum(i.quantity), 0)::int AS copy_count
      FROM intake_batch b JOIN staff_user s ON s.id = b.created_by
      LEFT JOIN item i ON i.intake_batch_id = b.id
      WHERE ${where}
@@ -77,8 +77,9 @@ export function intakeRoutes(app: FastifyInstance, db: Db, worker: IntakeWorker)
     const code = str(b, "code", { required: true, max: 40 })!;
     const condition = (oneOf(b, "condition", STORE_CONDITIONS) ?? "good") as StoreCondition;
     const consignorId = int(b, "consignor_id", { min: 1 }) ?? null;
-    const locationArea = oneOf(b, "location_area", LOCATIONS) ?? null;
-    const locationShelf = str(b, "location_shelf", { max: 60 }) ?? null;
+    const locationId = int(b, "location_id", { min: 1 }) ?? null;
+    const quantity = int(b, "quantity", { min: 1, max: 9999 }) ?? 1;
+    await checkLocation(db, locationId);
     const force = bool(b, "force") ?? false;
 
     if (SKU_RE.test(code)) {
@@ -106,9 +107,9 @@ export function intakeRoutes(app: FastifyInstance, db: Db, worker: IntakeWorker)
         }
         const { rows } = await q.query<{ id: number }>(
           `INSERT INTO item (sku, name, isbn_raw, product_type_id, condition, status, consignor_id, consignor_split_pct,
-             location_area, location_shelf, intake_batch_id, created_by, metadata_status, pricing_status)
+             location_id, quantity, intake_batch_id, created_by, metadata_status, pricing_status)
            VALUES ($1, 'Untitled book', $2, $3, $4, 'draft', $5, $6, $7, $8, $9, $10, 'none', 'none') RETURNING id`,
-          [sku, code, typeId, condition, consignorId, splitPct, locationArea, locationShelf, batchId, req.staff!.id],
+          [sku, code, typeId, condition, consignorId, splitPct, locationId, quantity, batchId, req.staff!.id],
         );
         return rows[0]!.id;
       }
@@ -123,9 +124,9 @@ export function intakeRoutes(app: FastifyInstance, db: Db, worker: IntakeWorker)
       const metaStatus = work.metadata_status === "pending" ? "pending" : work.metadata_status;
       const { rows } = await q.query<{ id: number }>(
         `INSERT INTO item (sku, work_id, product_type_id, condition, status, consignor_id, consignor_split_pct,
-           location_area, location_shelf, intake_batch_id, created_by, metadata_status, pricing_status)
+           location_id, quantity, intake_batch_id, created_by, metadata_status, pricing_status)
          VALUES ($1, $2, $3, $4, 'draft', $5, $6, $7, $8, $9, $10, $11, 'pending') RETURNING id`,
-        [sku, work.id, typeId, condition, consignorId, splitPct, locationArea, locationShelf, batchId, req.staff!.id, metaStatus],
+        [sku, work.id, typeId, condition, consignorId, splitPct, locationId, quantity, batchId, req.staff!.id, metaStatus],
       );
       return rows[0]!.id;
     });

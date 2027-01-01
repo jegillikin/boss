@@ -76,11 +76,13 @@ test("first start creates a Manager who must set a password", async () => {
 });
 
 let batchId = 0;
+let cartId = 0;
 
 test("scanning adds drafts; metadata and prices fill in from the worker", async () => {
   batchId = (await call("POST", "/api/batches", { name: "Test batch" })).json.id;
+  cartId = (await call("POST", "/api/locations", { name: "Cart 3 / Classics" })).json.id;
 
-  const a = await call("POST", `/api/batches/${batchId}/scan`, { code: "9780140449136", condition: "good", location_area: "floor", location_shelf: "Classics" });
+  const a = await call("POST", `/api/batches/${batchId}/scan`, { code: "9780140449136", condition: "good", location_id: cartId });
   assert.equal(a.status, 200);
   assert.equal(a.json.item.sku, "B000001");
   assert.equal(a.json.item.status, "draft");
@@ -171,18 +173,44 @@ test("label CSV for a batch", async () => {
   assert.equal(r.status, 200);
   const lines = r.body.trim().split("\r\n");
   assert.equal(lines[0], "SKU,Title,Price,Condition,Location");
-  assert.equal(lines[1], "B000001,The Odyssey,$3.00,Good,Floor / Classics");
+  assert.equal(lines[1], "B000001,The Odyssey,$3.00,Good,Cart 3 / Classics");
   assert.equal(lines.length, 5);
 });
 
-test("consignors: Manager creates; consigned scans get the type and split", async () => {
+test("consignors: Manager creates; consigned scans get the type, split and quantity", async () => {
   const c = await call("POST", "/api/consignors", { name: "Local Author", default_split_pct: 60 });
   assert.equal(c.status, 200);
   const b3 = (await call("POST", "/api/batches", {})).json.id;
-  const r = await call("POST", `/api/batches/${b3}/scan`, { code: "9780140449136", consignor_id: c.json.id });
+  const r = await call("POST", `/api/batches/${b3}/scan`, { code: "9780140449136", consignor_id: c.json.id, quantity: 5 });
   assert.equal(r.json.item.product_type, "Consigned Book");
   assert.equal(Number(r.json.item.consignor_split_pct), 60);
   assert.equal(r.json.item.consignor_name, "Local Author");
+  assert.equal(r.json.item.quantity, 5);
+  await call("POST", `/api/batches/${b3}/scan`, { code: "9781943548507", consignor_id: c.json.id, quantity: 2 });
+
+  const list = (await call("GET", "/api/consignors")).json.consignors;
+  const la = list.find((x: { name: string }) => x.name === "Local Author");
+  assert.equal(la.titles, 2);
+  assert.equal(la.copies, 7);
+
+  const labels = await call("GET", `/api/labels.csv?batch_id=${b3}&fields=SKU`);
+  assert.equal(labels.body.trim().split("\r\n").length, 1 + 7, "one label per copy");
+  const one = await call("GET", `/api/labels.csv?batch_id=${b3}&fields=SKU&one_per_item=1`);
+  assert.equal(one.body.trim().split("\r\n").length, 1 + 2);
+  assert.equal((await call("POST", `/api/batches/${b3}/scan`, { code: "9780140449136", quantity: 0 })).status, 400);
+});
+
+test("locations: managed list; items filter by location; retired locations can't be assigned", async () => {
+  const locs = (await call("GET", "/api/locations")).json.locations;
+  assert.deepEqual(locs.slice(0, 2).map((l: { name: string }) => l.name), ["Sales floor", "Back room"]);
+  assert.equal((await call("POST", "/api/locations", { name: "Cart 3 / Classics" })).status, 409);
+  const inCart = await call("GET", `/api/items?location_id=${cartId}`);
+  assert.equal(inCart.json.total, 1, "the Odyssey copy scanned into Cart 3");
+  await call("PATCH", `/api/locations/${cartId}`, { active: false });
+  const item = inCart.json.items[0];
+  assert.equal((await call("PATCH", `/api/items/${item.id}`, { location_id: cartId })).status, 400);
+  await call("PATCH", `/api/locations/${cartId}`, { active: true, name: "Cart 3" });
+  assert.equal((await call("GET", `/api/items/${item.id}`)).json.item.location_name, "Cart 3");
 });
 
 test("gift item added outside a batch needs a price and gets a G SKU", async () => {

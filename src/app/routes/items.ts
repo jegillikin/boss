@@ -8,10 +8,9 @@ import { STORE_CONDITIONS } from "../../pricing/types.ts";
 import { HttpProblem, requireStaff } from "../auth.ts";
 import type { Db } from "../db.ts";
 import { body, bool, idParam, int, oneOf, str } from "../http.ts";
-import { getItems, nextSku } from "../items.ts";
+import { checkLocation, getItems, nextSku } from "../items.ts";
 import { repriceFromLastQuote } from "../jobs.ts";
 
-const LOCATIONS = ["floor", "back_room"] as const;
 const STATUSES = ["draft", "in_stock", "held", "sold", "removed"] as const;
 const FORMATS = ["paperback", "hardcover", "other"] as const;
 
@@ -40,7 +39,8 @@ export function itemRoutes(app: FastifyInstance, db: Db, photoDir: string) {
     else where.push("i.status IN ('in_stock', 'held')");
     if (qs.product_type_id) add("i.product_type_id = ?", Number(qs.product_type_id));
     if (qs.consignor_id) add("i.consignor_id = ?", Number(qs.consignor_id));
-    if (qs.location_area && (LOCATIONS as readonly string[]).includes(qs.location_area)) add("i.location_area = ?", qs.location_area);
+    if (qs.location_id === "none") where.push("i.location_id IS NULL");
+    else if (qs.location_id) add("i.location_id = ?", Number(qs.location_id));
     const q = (qs.q ?? "").trim();
     if (q) {
       const isbn = parseIsbn(q);
@@ -99,9 +99,8 @@ export function itemRoutes(app: FastifyInstance, db: Db, photoDir: string) {
       first_edition: bool(b, "first_edition"),
       rare: bool(b, "rare"),
       cost: cents(b, "cost"),
-      quantity: int(b, "quantity", { min: 0, max: 100000 }),
-      location_area: oneOf(b, "location_area", LOCATIONS),
-      location_shelf: str(b, "location_shelf", { max: 60 }),
+      quantity: int(b, "quantity", { min: 0, max: 9999 }),
+      location_id: int(b, "location_id", { min: 1 }),
       taxable_override: b.taxable_override === null ? null : bool(b, "taxable_override"),
       product_type_id: int(b, "product_type_id", { min: 1 }),
       consignor_id: int(b, "consignor_id", { min: 1 }),
@@ -118,6 +117,7 @@ export function itemRoutes(app: FastifyInstance, db: Db, photoDir: string) {
         fields.price_overridden = true;
       }
     }
+    await checkLocation(db, fields.location_id as number | null | undefined);
     const reset = fields.price_reset === true;
     delete fields.price_reset;
 
@@ -186,6 +186,8 @@ export function itemRoutes(app: FastifyInstance, db: Db, photoDir: string) {
     const productTypeId = int(b, "product_type_id", { min: 1, required: true })!;
     const price = cents(b, "price") ?? null;
     if (!batchId && price === null) throw new HttpProblem(400, "A price is required for items added outside a batch.");
+    const locationId = int(b, "location_id", { min: 1 }) ?? null;
+    await checkLocation(db, locationId);
     if (batchId) {
       const bt = await db.query<{ status: string }>("SELECT status FROM intake_batch WHERE id = $1", [batchId]);
       if (!bt.rows[0] || bt.rows[0].status === "committed") throw new HttpProblem(409, "That batch isn't open.");
@@ -208,15 +210,15 @@ export function itemRoutes(app: FastifyInstance, db: Db, photoDir: string) {
       const sku = await nextSku(q, productTypeId);
       const { rows } = await q.query<{ id: number }>(
         `INSERT INTO item (sku, work_id, name, product_type_id, condition, price, price_overridden, quantity, status,
-           consignor_id, consignor_split_pct, location_area, location_shelf, intake_batch_id, created_by, isbn_raw, condition_notes)
-         VALUES ($1, $2, $3, $4, $5, $6::int, $6::int IS NOT NULL, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16) RETURNING id`,
+           consignor_id, consignor_split_pct, location_id, intake_batch_id, created_by, isbn_raw, condition_notes)
+         VALUES ($1, $2, $3, $4, $5, $6::int, $6::int IS NOT NULL, $7, $8, $9, $10, $11, $12, $13, $14, $15) RETURNING id`,
         [
           sku, workId, name, productTypeId,
           kind === "book" ? (oneOf(b, "condition", STORE_CONDITIONS) ?? "good") : null,
-          price, int(b, "quantity", { min: 0, max: 100000 }) ?? 1,
+          price, int(b, "quantity", { min: 1, max: 9999 }) ?? 1,
           batchId ? "draft" : "in_stock",
           int(b, "consignor_id", { min: 1 }) ?? null, int(b, "consignor_split_pct", { min: 0, max: 100 }) ?? null,
-          oneOf(b, "location_area", LOCATIONS) ?? null, str(b, "location_shelf", { max: 60 }) ?? null,
+          locationId,
           batchId, req.staff!.id, str(b, "isbn_raw", { max: 40 }) ?? null, str(b, "condition_notes", { max: 1000 }) ?? null,
         ],
       );

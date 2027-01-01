@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Link, useParams } from "react-router-dom";
-import { CONDITIONS, FLAG_LABELS, money, parseMoney, patch, post, type Consignor, type Item, type ProductType } from "../api.ts";
+import { CONDITIONS, FLAG_LABELS, money, parseMoney, patch, post, type Consignor, type Item, type Location, type ProductType } from "../api.ts";
 import { can, useStaff } from "../App.tsx";
 import { useData } from "../hooks.ts";
 
@@ -20,6 +20,7 @@ export function ItemPage() {
   const { data, error, setData } = useData<{ item: Item; quotes: Quote[]; photos: { id: number; path: string }[] }>(`/api/items/${id}`);
   const types = useData<{ productTypes: ProductType[] }>("/api/product-types").data?.productTypes ?? [];
   const consignors = useData<{ consignors: Consignor[] }>(can(staff, "inventory") ? "/api/consignors" : null).data?.consignors ?? [];
+  const locations = useData<{ locations: Location[] }>("/api/locations").data?.locations ?? [];
   const editable = can(staff, "inventory") && !!data && data.item.status !== "sold";
 
   if (error) return <p className="error">{error}</p>;
@@ -59,7 +60,7 @@ export function ItemPage() {
         </div>
       </div>
 
-      <ItemForm item={item} types={types} consignors={consignors} editable={editable} onSaved={onSaved} />
+      <ItemForm item={item} types={types} consignors={consignors} locations={locations} editable={editable} onSaved={onSaved} />
       {editable && item.work_id && <WorkForm item={item} onSaved={onSaved} />}
 
       {editable && (
@@ -105,7 +106,7 @@ export function ItemPage() {
   );
 }
 
-function ItemForm({ item, types, consignors, editable, onSaved }: { item: Item; types: ProductType[]; consignors: Consignor[]; editable: boolean; onSaved: (i: Item) => void }) {
+function ItemForm({ item, types, consignors, locations, editable, onSaved }: { item: Item; types: ProductType[]; consignors: Consignor[]; locations: Location[]; editable: boolean; onSaved: (i: Item) => void }) {
   const [f, setF] = useState(() => toForm(item));
   const [msg, setMsg] = useState<string | null>(null);
   useEffect(() => setF(toForm(item)), [item]);
@@ -121,8 +122,7 @@ function ItemForm({ item, types, consignors, editable, onSaved }: { item: Item; 
       signed: f.signed,
       first_edition: f.first_edition,
       rare: f.rare,
-      location_area: f.location_area || null,
-      location_shelf: f.location_shelf,
+      location_id: f.location_id ? Number(f.location_id) : null,
       quantity: Number(f.quantity) || 0,
       product_type_id: Number(f.product_type_id),
       consignor_id: f.consignor_id ? Number(f.consignor_id) : null,
@@ -195,15 +195,16 @@ function ItemForm({ item, types, consignors, editable, onSaved }: { item: Item; 
       </label>
       <label>
         Location
-        <select value={f.location_area} disabled={!editable} onChange={(e) => set("location_area", e.target.value)}>
+        <select value={f.location_id} disabled={!editable} onChange={(e) => set("location_id", e.target.value)}>
           <option value="">—</option>
-          <option value="floor">Sales floor</option>
-          <option value="back_room">Back room</option>
+          {locations
+            .filter((l) => l.active || String(l.id) === f.location_id)
+            .map((l) => (
+              <option key={l.id} value={l.id}>
+                {l.name}
+              </option>
+            ))}
         </select>
-      </label>
-      <label>
-        Shelf
-        <input value={f.location_shelf} disabled={!editable} onChange={(e) => set("location_shelf", e.target.value)} />
       </label>
       <label>
         Quantity
@@ -265,8 +266,7 @@ function toForm(i: Item) {
     signed: i.signed,
     first_edition: i.first_edition,
     rare: i.rare,
-    location_area: i.location_area ?? "",
-    location_shelf: i.location_shelf ?? "",
+    location_id: i.location_id ? String(i.location_id) : "",
     quantity: String(i.quantity),
     product_type_id: String(i.product_type_id),
     consignor_id: i.consignor_id ? String(i.consignor_id) : "",

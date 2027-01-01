@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { money, put } from "../api.ts";
+import { money, patch, post, put, type Location } from "../api.ts";
 import { useData } from "../hooks.ts";
 
 type Cond = "new" | "fine" | "very_good" | "good" | "fair" | "poor";
@@ -50,6 +50,7 @@ export function SettingsPage() {
   return (
     <>
       <h1>Settings</h1>
+      <Locations />
       <div className="card grid">
         <h2 className="wide">Store</h2>
         <label>
@@ -125,5 +126,89 @@ export function SettingsPage() {
         {msg && <span className={msg.startsWith("Saved") ? "ok" : "error"}>{msg}</span>}
       </div>
     </>
+  );
+}
+
+/** The list of places a book can live: carts, shelves, back room. */
+function Locations() {
+  const { data, reload } = useData<{ locations: Location[] }>("/api/locations");
+  const [name, setName] = useState("");
+  const [err, setErr] = useState<string | null>(null);
+  const act = async (fn: () => Promise<unknown>) => {
+    try {
+      await fn();
+      setErr(null);
+      reload();
+    } catch (e) {
+      setErr((e as Error).message);
+    }
+  };
+  const list = data?.locations ?? [];
+  const active = list.filter((l) => l.active);
+  const move = (l: Location, dir: -1 | 1) => {
+    const i = active.findIndex((x) => x.id === l.id);
+    const other = active[i + dir];
+    if (!other) return;
+    act(async () => {
+      if (l.sort === other.sort) {
+        await patch(`/api/locations/${l.id}`, { sort: Math.max(0, other.sort + dir) });
+        return;
+      }
+      await patch(`/api/locations/${l.id}`, { sort: other.sort });
+      await patch(`/api/locations/${other.id}`, { sort: l.sort });
+    });
+  };
+  return (
+    <div className="card">
+      <h2>Locations</h2>
+      <p className="muted small">The places a book can be: carts, shelves, the back room. They appear in this order in the scan bar and on items. Retiring a location keeps the books that are there but stops new ones being added.</p>
+      <table className="compact">
+        <tbody>
+          {list.map((l) => (
+            <tr key={l.id} className={l.active ? "" : "muted"}>
+              <td>
+                <input
+                  defaultValue={l.name}
+                  aria-label="Location name"
+                  onBlur={(e) => e.target.value.trim() && e.target.value.trim() !== l.name && act(() => patch(`/api/locations/${l.id}`, { name: e.target.value.trim() }))}
+                />
+              </td>
+              <td className="num small">
+                {l.copies} {l.copies === 1 ? "copy" : "copies"}
+              </td>
+              <td>
+                <div className="actions">
+                {l.active && (
+                  <>
+                    <button className="link" onClick={() => move(l, -1)} aria-label={`Move ${l.name} up`}>
+                      ↑
+                    </button>
+                    <button className="link" onClick={() => move(l, 1)} aria-label={`Move ${l.name} down`}>
+                      ↓
+                    </button>
+                  </>
+                )}
+                <button className="link" onClick={() => act(() => patch(`/api/locations/${l.id}`, { active: !l.active }))}>
+                  {l.active ? "Retire" : "Bring back"}
+                </button>
+                </div>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <form
+        className="row wrap"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (!name.trim()) return;
+          act(() => post("/api/locations", { name: name.trim() })).then(() => setName(""));
+        }}
+      >
+        <input placeholder="New location, e.g. Cart 4 or Shelf B2" value={name} onChange={(e) => setName(e.target.value)} />
+        <button className="primary">Add location</button>
+        {err && <span className="error">{err}</span>}
+      </form>
+    </div>
   );
 }

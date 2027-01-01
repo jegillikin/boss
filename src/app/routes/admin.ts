@@ -24,7 +24,10 @@ export function adminRoutes(app: FastifyInstance, db: Db) {
   // ---- Consignors ----
   app.get("/api/consignors", inv, async () => {
     const { rows } = await db.query(
-      `SELECT c.*, count(i.id) FILTER (WHERE i.status IN ('in_stock', 'held'))::int AS items_in_stock,
+      `SELECT c.*,
+              count(DISTINCT coalesce('w' || i.work_id, 'i' || i.id)) FILTER (WHERE i.status IN ('in_stock', 'held', 'draft'))::int AS titles,
+              coalesce(sum(i.quantity) FILTER (WHERE i.status IN ('in_stock', 'held', 'draft')), 0)::int AS copies,
+              coalesce(sum(i.quantity) FILTER (WHERE i.status = 'draft'), 0)::int AS copies_in_drafts,
               coalesce(cb.balance_owed, 0)::int AS balance_owed
        FROM consignor c LEFT JOIN item i ON i.consignor_id = c.id
        LEFT JOIN consignment_balance cb ON cb.consignor_id = c.id
@@ -118,7 +121,7 @@ export function adminRoutes(app: FastifyInstance, db: Db) {
         case "Condition":
           return CONDITION_WORDS[String(it.condition)] ?? "";
         case "Location":
-          return [it.location_area === "back_room" ? "Back room" : it.location_area === "floor" ? "Floor" : "", it.location_shelf].filter(Boolean).join(" / ");
+          return it.location_name ?? "";
         case "ISBN":
           return it.isbn13 ?? "";
         case "Format":
@@ -133,11 +136,56 @@ export function adminRoutes(app: FastifyInstance, db: Db) {
           return it.condition_notes ?? "";
       }
     };
-    const rows = items.map((it) => Object.fromEntries(fields.map((f) => [f, value(it as Record<string, unknown>, f as LabelField)])));
+    // One label per copy, unless ?one_per_item=1.
+    const perCopy = qs.one_per_item !== "1";
+    const rows = items.flatMap((it) => {
+      const row = Object.fromEntries(fields.map((f) => [f, value(it as Record<string, unknown>, f as LabelField)]));
+      const n = perCopy ? Math.max(1, Number((it as { quantity?: number }).quantity) || 1) : 1;
+      return Array.from({ length: n }, () => row);
+    });
     const csv = (qs.bom === "1" ? "\uFEFF" : "") + toCsv(fields, rows);
     const name = qs.batch_id ? `boss-labels-batch-${qs.batch_id}.csv` : "boss-labels.csv";
     reply.header("Content-Type", "text/csv; charset=utf-8").header("Content-Disposition", `attachment; filename="${name}"`);
     return csv;
+  });
+
+  // ---- Locations ----
+  app.get("/api/locations", { preHandler: requireStaff(db, "inventory", "sales") }, async () => {
+    const { rows } = await db.query(
+      `SELECT l.id, l.name, l.sort, l.active, coalesce(sum(i.quantity) FILTER (WHERE i.status IN ('in_stock', 'held', 'draft')), 0)::int AS copies
+       FROM location l LEFT JOIN item i ON i.location_id = l.id GROUP BY l.id ORDER BY l.active DESC, l.sort, l.name`,
+    );
+    return { locations: rows };
+  });
+
+  app.post("/api/locations", manager, async (req) => {
+    const b = body(req.body);
+    const name = str(b, "name", { required: true, max: 80 })!;
+    const sort = int(b, "sort", { min: 0, max: 100000 }) ?? null;
+    try {
+      const { rows } = await db.query<{ id: number }>(
+        "INSERT INTO location (name, sort) VALUES ($1, coalesce($2::int, (SELECT coalesce(max(sort), 0) + 10 FROM location))) RETURNING id",
+        [name, sort],
+      );
+      return { id: rows[0]!.id };
+    } catch (e) {
+      if (String((e as Error).message).includes("location_name_key")) throw new HttpProblem(409, "There's already a location with that name.");
+      throw e;
+    }
+  });
+
+  app.patch("/api/locations/:id", manager, async (req) => {
+    const id = idParam(req.params);
+    const b = body(req.body);
+    const entries = Object.entries({ name: str(b, "name", { max: 80 }) ?? undefined, sort: int(b, "sort", { min: 0, max: 100000 }) ?? undefined, active: bool(b, "active") }).filter(([, v]) => v !== undefined);
+    if (!entries.length) return { ok: true };
+    try {
+      await db.query(`UPDATE location SET ${entries.map(([k], i) => `${k} = $${i + 2}`).join(", ")} WHERE id = $1`, [id, ...entries.map(([, v]) => v)]);
+    } catch (e) {
+      if (String((e as Error).message).includes("location_name_key")) throw new HttpProblem(409, "There's already a location with that name.");
+      throw e;
+    }
+    return { ok: true };
   });
 
   // ---- Settings (Manager) ----

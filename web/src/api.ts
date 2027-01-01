@@ -79,8 +79,8 @@ export interface Item {
   price_overridden: boolean;
   cost: number | null;
   quantity: number;
-  location_area: "floor" | "back_room" | null;
-  location_shelf: string | null;
+  location_id: number | null;
+  location_name: string | null;
   taxable_override: boolean | null;
   product_type_id: number;
   product_type: string;
@@ -129,6 +129,15 @@ export interface Batch {
   pending_count: number;
   draft_count: number;
   draft_value: number;
+  copy_count: number;
+}
+
+export interface Location {
+  id: number;
+  name: string;
+  sort: number;
+  active: boolean;
+  copies: number;
 }
 
 export interface Consignor {
@@ -140,7 +149,9 @@ export interface Consignor {
   default_split_pct: number;
   payout_notes: string | null;
   active: boolean;
-  items_in_stock: number;
+  titles: number;
+  copies: number;
+  copies_in_drafts: number;
   balance_owed: number;
 }
 

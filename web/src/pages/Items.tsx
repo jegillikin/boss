@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { conditionLabel, money, type Item } from "../api.ts";
+import { conditionLabel, money, type Consignor, type Item, type Location } from "../api.ts";
 import { useData } from "../hooks.ts";
 import { LabelExport } from "./Batch.tsx";
 
@@ -8,7 +8,10 @@ export function ItemsPage() {
   const [params, setParams] = useSearchParams();
   const [q, setQ] = useState(params.get("q") ?? "");
   const status = params.get("status") ?? "";
-  const area = params.get("location_area") ?? "";
+  const locationId = params.get("location_id") ?? "";
+  const consignorId = params.get("consignor_id") ?? "";
+  const locations = useData<{ locations: Location[] }>("/api/locations").data?.locations ?? [];
+  const consignors = useData<{ consignors: Consignor[] }>("/api/consignors").data?.consignors ?? [];
   const [selected, setSelected] = useState<number[]>([]);
 
   // Search as you type, a moment after typing stops.
@@ -58,11 +61,26 @@ export function ItemsPage() {
           <option value="sold">Sold</option>
           <option value="removed">Removed</option>
         </select>
-        <select value={area} onChange={(e) => setFilter("location_area", e.target.value)} aria-label="Location">
-          <option value="">Anywhere</option>
-          <option value="floor">Sales floor</option>
-          <option value="back_room">Back room</option>
+        <select value={locationId} onChange={(e) => setFilter("location_id", e.target.value)} aria-label="Location">
+          <option value="">Any location</option>
+          {locations.map((l) => (
+            <option key={l.id} value={l.id}>
+              {l.name}
+              {l.active ? "" : " (retired)"}
+            </option>
+          ))}
+          <option value="none">No location set</option>
         </select>
+        {consignors.length > 0 && (
+          <select value={consignorId} onChange={(e) => setFilter("consignor_id", e.target.value)} aria-label="Consignor">
+            <option value="">Any owner</option>
+            {consignors.map((c) => (
+              <option key={c.id} value={c.id}>
+                Consigned: {c.name}
+              </option>
+            ))}
+          </select>
+        )}
       </form>
       {error && <p className="error">{error}</p>}
       {data && <p className="muted">{data.total} item{data.total === 1 ? "" : "s"}{data.total > data.items.length ? `, showing ${data.items.length}` : ""}</p>}
@@ -75,13 +93,14 @@ export function ItemsPage() {
             <th>Type</th>
             <th>Condition</th>
             <th>Location</th>
+            <th className="num">Qty</th>
             <th className="num">Price</th>
           </tr>
         </thead>
         <tbody>
           {data && !data.items.length && (
             <tr>
-              <td colSpan={7} className="muted">
+              <td colSpan={8} className="muted">
                 {params.get("q") ? `Nothing in BOSS matches "${params.get("q")}".` : "Nothing here yet."} Items lists books already added to BOSS{status ? "" : " and committed"}. To add books, scan them in{" "}
                 <Link to="/intake">Intake</Link> (choose the consignor in the scan bar for consigned books), or use <Link to="/items/new">Add item by hand</Link>.
               </td>
@@ -104,7 +123,8 @@ export function ItemsPage() {
                 {it.consignor_name && <div className="badge">{it.consignor_name}</div>}
               </td>
               <td>{conditionLabel(it.condition)}</td>
-              <td>{[it.location_area === "back_room" ? "Back room" : it.location_area === "floor" ? "Floor" : "", it.location_shelf].filter(Boolean).join(" / ")}</td>
+              <td>{it.location_name}</td>
+              <td className="num">{it.quantity}</td>
               <td className="num">{money(it.price)}</td>
             </tr>
           ))}

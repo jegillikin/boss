@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { CONDITIONS, parseMoney, post, type Batch, type Consignor, type Item, type ProductType } from "../api.ts";
+import { CONDITIONS, parseMoney, post, type Batch, type Consignor, type Item, type Location, type ProductType } from "../api.ts";
 import { useData } from "../hooks.ts";
 
 /** A book with no ISBN, or a gift or café item. */
@@ -10,6 +10,7 @@ export function AddItemPage() {
   const types = useData<{ productTypes: ProductType[] }>("/api/product-types").data?.productTypes ?? [];
   const batches = useData<{ batches: Batch[] }>("/api/batches?status=open").data?.batches ?? [];
   const consignors = useData<{ consignors: Consignor[] }>("/api/consignors").data?.consignors.filter((c) => c.active) ?? [];
+  const locations = useData<{ locations: Location[] }>("/api/locations").data?.locations.filter((l) => l.active) ?? [];
 
   const [kind, setKind] = useState<"book" | "other">("book");
   const [batchId, setBatchId] = useState(params.get("batch") ?? "");
@@ -24,8 +25,7 @@ export function AddItemPage() {
   const [price, setPrice] = useState("");
   const [quantity, setQuantity] = useState("1");
   const [consignorId, setConsignorId] = useState("");
-  const [area, setArea] = useState("floor");
-  const [shelf, setShelf] = useState("");
+  const [locationId, setLocationId] = useState("");
   const [err, setErr] = useState<string | null>(null);
 
   const bookTypes = types.filter((t) => t.is_book);
@@ -51,8 +51,7 @@ export function AddItemPage() {
         price: cents,
         quantity: Number(quantity) || 1,
         consignor_id: consignorId ? Number(consignorId) : null,
-        location_area: area || null,
-        location_shelf: shelf || null,
+        location_id: locationId ? Number(locationId) : null,
       });
       nav(batchId ? `/intake/${batchId}` : `/items/${item.id}`);
     } catch (e2) {
@@ -129,6 +128,10 @@ export function AddItemPage() {
             </select>
           </label>
           <label>
+            Copies
+            <input inputMode="numeric" value={quantity} onChange={(e) => setQuantity(e.target.value)} />
+          </label>
+          <label>
             Consignor
             <select value={consignorId} onChange={(e) => (setConsignorId(e.target.value), setTypeId(""))}>
               <option value="">None (store stock)</option>
@@ -158,15 +161,14 @@ export function AddItemPage() {
       </label>
       <label>
         Location
-        <select value={area} onChange={(e) => setArea(e.target.value)}>
-          <option value="floor">Sales floor</option>
-          <option value="back_room">Back room</option>
+        <select value={locationId} onChange={(e) => setLocationId(e.target.value)}>
           <option value="">—</option>
+          {locations.map((l) => (
+            <option key={l.id} value={l.id}>
+              {l.name}
+            </option>
+          ))}
         </select>
-      </label>
-      <label>
-        Shelf
-        <input value={shelf} onChange={(e) => setShelf(e.target.value)} />
       </label>
       <div className="wide row">
         <button className="primary">Add item</button>

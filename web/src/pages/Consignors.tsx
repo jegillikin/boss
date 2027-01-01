@@ -37,7 +37,8 @@ export function ConsignorsPage() {
             <th>Name</th>
             <th>Contact</th>
             <th className="num">Their share</th>
-            <th className="num">In stock</th>
+            <th className="num">Titles</th>
+            <th className="num">Copies</th>
             <th className="num">Owed</th>
             <th></th>
           </tr>
@@ -63,7 +64,11 @@ export function ConsignorsPage() {
                 )}
                 %
               </td>
-              <td className="num">{c.items_in_stock}</td>
+              <td className="num">{c.titles}</td>
+              <td className="num">
+                {c.copies}
+                {c.copies_in_drafts > 0 && <div className="small muted">{c.copies_in_drafts} not yet committed</div>}
+              </td>
               <td className="num">{money(c.balance_owed)}</td>
               <td>
                 {staff.is_manager && (
@@ -76,7 +81,7 @@ export function ConsignorsPage() {
           ))}
           {data && !data.consignors.length && (
             <tr>
-              <td colSpan={6} className="muted">
+              <td colSpan={7} className="muted">
                 No consignors yet.
               </td>
             </tr>

@@ -13,6 +13,7 @@ import {
   type Condition,
   type Consignor,
   type Item,
+  type Location,
 } from "../api.ts";
 import { useData } from "../hooks.ts";
 import { CameraScanner } from "../Scanner.tsx";
@@ -47,6 +48,7 @@ export function BatchPage() {
   const id = Number(useParams().id);
   const { data, error, reload, setData } = useData<BatchData>(`/api/batches/${id}`);
   const consignors = useData<{ consignors: Consignor[] }>("/api/consignors").data?.consignors.filter((c) => c.active) ?? [];
+  const locations = useData<{ locations: Location[] }>("/api/locations").data?.locations.filter((l) => l.active) ?? [];
   const committed = data?.batch.status === "committed";
 
   // Refresh while lookups are running.
@@ -73,12 +75,12 @@ export function BatchPage() {
       <div className="row between">
         <h1>{batch.name || `Batch ${batch.id}`}</h1>
         <span className="muted">
-          {batch.item_count} items · {money(batch.draft_value)} in drafts
+          {batch.item_count} items{batch.copy_count !== batch.item_count ? ` (${batch.copy_count} copies)` : ""} · {money(batch.draft_value)} in drafts
           {batch.pending_count ? ` · looking up ${batch.pending_count}…` : ""}
         </span>
       </div>
 
-      {!committed && <ScanBar batchId={id} consignors={consignors} onAdded={reload} />}
+      {!committed && <ScanBar batchId={id} consignors={consignors} locations={locations} onAdded={reload} />}
 
       <table className="items">
         <thead>
@@ -87,6 +89,7 @@ export function BatchPage() {
             <th>SKU</th>
             <th>Title</th>
             <th>Condition</th>
+            <th className="num">Qty</th>
             <th className="num">Price</th>
             <th>Market</th>
             <th></th>
@@ -98,7 +101,7 @@ export function BatchPage() {
           ))}
           {!items.length && (
             <tr>
-              <td colSpan={7} className="muted">
+              <td colSpan={8} className="muted">
                 Scan a barcode to add the first book.
               </td>
             </tr>
@@ -114,11 +117,11 @@ export function BatchPage() {
   );
 }
 
-function ScanBar({ batchId, consignors, onAdded }: { batchId: number; consignors: Consignor[]; onAdded: () => void }) {
+function ScanBar({ batchId, consignors, locations, onAdded }: { batchId: number; consignors: Consignor[]; locations: Location[]; onAdded: () => void }) {
   const [code, setCode] = useState("");
   const [condition, setCondition] = useSticky<Condition>("condition", "good");
-  const [area, setArea] = useSticky<string>("area", "floor");
-  const [shelf, setShelf] = useSticky<string>("shelf", "");
+  const [locationId, setLocationId] = useSticky<string>("location", "");
+  const [qty, setQty] = useState("1");
   const [consignorId, setConsignorId] = useState<string>("");
   const [camera, setCamera] = useState(false);
   const [message, setMessage] = useState<{ text: string; kind: "ok" | "error"; force?: string } | null>(null);
@@ -131,12 +134,13 @@ function ScanBar({ batchId, consignors, onAdded }: { batchId: number; consignors
       const { item } = await post<{ item: Item }>(`/api/batches/${batchId}/scan`, {
         code: c,
         condition,
-        location_area: area || null,
-        location_shelf: shelf || null,
+        location_id: locationId && locations.some((l) => String(l.id) === locationId) ? Number(locationId) : null,
+        quantity: Math.max(1, Number(qty) || 1),
         consignor_id: consignorId ? Number(consignorId) : null,
         force,
       });
-      setMessage({ text: `Added ${item.sku}${item.title && !item.title.startsWith("ISBN ") ? `: ${item.title}` : ""}`, kind: "ok" });
+      setQty("1");
+      setMessage({ text: `Added ${item.sku}${item.quantity > 1 ? ` ×${item.quantity}` : ""}${item.title && !item.title.startsWith("ISBN ") ? `: ${item.title}` : ""}`, kind: "ok" });
       onAdded();
     } catch (e) {
       const err = e as ApiError;
@@ -171,12 +175,18 @@ function ScanBar({ batchId, consignors, onAdded }: { batchId: number; consignors
             </option>
           ))}
         </select>
-        <select value={area} onChange={(e) => setArea(e.target.value)} aria-label="Location">
-          <option value="floor">Sales floor</option>
-          <option value="back_room">Back room</option>
+        <select value={locationId} onChange={(e) => setLocationId(e.target.value)} aria-label="Location">
           <option value="">No location</option>
+          {locations.map((l) => (
+            <option key={l.id} value={l.id}>
+              {l.name}
+            </option>
+          ))}
         </select>
-        <input className="short" placeholder="Shelf" value={shelf} onChange={(e) => setShelf(e.target.value)} />
+        <label className="check" title="Copies of this book. Goes back to 1 after each scan.">
+          Qty
+          <input className="short" inputMode="numeric" value={qty} onChange={(e) => setQty(e.target.value.replace(/\D/g, ""))} aria-label="Quantity" />
+        </label>
         <select value={consignorId} onChange={(e) => setConsignorId(e.target.value)} aria-label="Consignor">
           <option value="">Store stock</option>
           {consignors.map((c) => (
@@ -203,7 +213,7 @@ function ScanBar({ batchId, consignors, onAdded }: { batchId: number; consignors
         </p>
       )}
       {camera && <CameraScanner onCode={(c) => scan(c)} onClose={() => setCamera(false)} />}
-      <p className="muted small">Condition, location and consignor apply to each book you scan until you change them.</p>
+      <p className="muted small">Condition, location and consignor stay set until you change them. Qty goes back to 1 after each scan.</p>
     </div>
   );
 }
@@ -228,6 +238,28 @@ function PriceInput({ item, onSave, disabled }: { item: Item; onSave: (cents: nu
       onBlur={commit}
       onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
       aria-label={`Price for ${item.sku}`}
+    />
+  );
+}
+
+function QtyInput({ item, onSave, disabled }: { item: Item; onSave: (q: number) => void; disabled: boolean }) {
+  const [text, setText] = useState(String(item.quantity));
+  useEffect(() => setText(String(item.quantity)), [item.quantity]);
+  const commit = () => {
+    const q = Number(text);
+    if (!Number.isInteger(q) || q < 1) return setText(String(item.quantity));
+    if (q !== item.quantity) onSave(q);
+  };
+  return (
+    <input
+      className="qty"
+      inputMode="numeric"
+      value={text}
+      disabled={disabled}
+      onChange={(e) => setText(e.target.value.replace(/\D/g, ""))}
+      onBlur={commit}
+      onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
+      aria-label={`Quantity for ${item.sku}`}
     />
   );
 }
@@ -274,7 +306,7 @@ function ItemRow({ item, editable, onChange, onDeleted }: { item: Item; editable
         <td>
           <div className={looking ? "muted" : ""}>{title}</div>
           <div className="muted small">
-            {[item.authors?.join(", "), item.format, item.pub_year, item.isbn13 ?? item.isbn_raw].filter(Boolean).join(" · ")}
+            {[item.authors?.join(", "), item.format, item.pub_year, item.isbn13 ?? item.isbn_raw, item.location_name].filter(Boolean).join(" · ")}
           </div>
           {err && <div className="error small">{err}</div>}
           {item.pricing_error && <div className="error small">Price lookup: {item.pricing_error.slice(0, 160)}</div>}
@@ -290,6 +322,9 @@ function ItemRow({ item, editable, onChange, onDeleted }: { item: Item; editable
           <label className="small check">
             <input type="checkbox" checked={item.rare} disabled={!editable} onChange={(e) => save({ rare: e.target.checked })} /> Rare
           </label>
+        </td>
+        <td className="num">
+          <QtyInput item={item} disabled={!editable} onSave={(q) => save({ quantity: q })} />
         </td>
         <td className="num">
           <PriceInput item={item} disabled={!editable} onSave={(c) => save({ price: c })} />
@@ -343,7 +378,7 @@ function ItemRow({ item, editable, onChange, onDeleted }: { item: Item; editable
       {editable && (describing || item.title?.startsWith("ISBN ")) && (
         <tr>
           <td></td>
-          <td colSpan={6}>
+          <td colSpan={7}>
             <Describe item={item} onDone={(i) => (onChange(i), setDescribing(false))} />
           </td>
         </tr>
@@ -452,7 +487,7 @@ export function LabelExport({ batchId, ids }: { batchId?: number; ids?: number[]
           Download CSV for DYMO
         </a>
       </div>
-      <p className="muted small">Fields: {tpl.fields.join(", ")}</p>
+      <p className="muted small">Fields: {tpl.fields.join(", ")}. One label per copy.</p>
       <label className="small check">
         <input type="checkbox" checked={bom} onChange={(e) => setBom(e.target.checked)} /> Add byte-order mark (if accents print wrong)
       </label>

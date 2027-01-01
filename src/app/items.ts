@@ -1,10 +1,11 @@
 import type { Offer } from "../pricing/types.ts";
+import { HttpProblem } from "./auth.ts";
 import type { Queryable } from "./db.ts";
 
 /** One query shape for items everywhere in the API. */
 export const ITEM_SELECT = `
   SELECT i.id, i.sku, i.status, i.condition, i.jacket_condition, i.condition_notes, i.signed, i.first_edition, i.rare,
-         i.price, i.suggested_price, i.price_overridden, i.cost, i.quantity, i.location_area, i.location_shelf,
+         i.price, i.suggested_price, i.price_overridden, i.cost, i.quantity, i.location_id, loc.name AS location_name,
          i.taxable_override, i.product_type_id, pt.name AS product_type, pt.taxable_default, pt.is_book,
          i.consignor_id, c.name AS consignor_name, i.consignor_split_pct,
          i.metadata_status, i.pricing_status, i.pricing_error, i.pricing_flags, i.intake_batch_id,
@@ -17,6 +18,7 @@ export const ITEM_SELECT = `
   JOIN product_type pt ON pt.id = i.product_type_id
   LEFT JOIN work w ON w.id = i.work_id
   LEFT JOIN consignor c ON c.id = i.consignor_id
+  LEFT JOIN location loc ON loc.id = i.location_id
   LEFT JOIN LATERAL (SELECT path FROM item_photo WHERE item_id = i.id ORDER BY is_cover DESC, id LIMIT 1) ph ON true
   LEFT JOIN LATERAL (SELECT offer_count, offers, basis FROM price_quote WHERE item_id = i.id ORDER BY fetched_at DESC, id DESC LIMIT 1) q ON true`;
 
@@ -63,4 +65,11 @@ export async function productTypeId(db: Queryable, name: string): Promise<number
   const { rows } = await db.query<{ id: number }>("SELECT id FROM product_type WHERE name = $1", [name]);
   if (!rows[0]) throw new Error(`Missing product type ${name}`);
   return rows[0].id;
+}
+
+/** A location id from a request: must exist and be active. null clears it. */
+export async function checkLocation(db: Queryable, id: number | null | undefined): Promise<void> {
+  if (id === null || id === undefined) return;
+  const { rows } = await db.query("SELECT 1 FROM location WHERE id = $1 AND active", [id]);
+  if (!rows[0]) throw new HttpProblem(400, "That location isn't in the list (or has been retired).");
 }
