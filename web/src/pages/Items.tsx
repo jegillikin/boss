@@ -22,7 +22,7 @@ export function ItemsPage() {
     return () => clearTimeout(t);
   }, [q]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const { data, error } = useData<{ items: Item[]; total: number }>(`/api/items?${params.toString()}`);
+  const { data, error, reload } = useData<{ items: Item[]; total: number }>(`/api/items?${params.toString()}`);
   const setFilter = (k: string, v: string) => {
     const next = new URLSearchParams(params);
     if (v) next.set(k, v);
@@ -39,8 +39,19 @@ export function ItemsPage() {
           Add item by hand
         </Link>
       </div>
-      <div className="card row wrap">
-        <input className="grow" autoFocus placeholder="Search title, author, publisher, ISBN or SKU" value={q} onChange={(e) => setQ(e.target.value)} />
+      <form
+        className="card row wrap"
+        onSubmit={(e) => {
+          e.preventDefault();
+          const next = new URLSearchParams(params);
+          if (q) next.set("q", q);
+          else next.delete("q");
+          setParams(next, { replace: true });
+          reload();
+        }}
+      >
+        <input className="grow" autoFocus placeholder="Search books already in BOSS: title, author, ISBN or SKU" value={q} onChange={(e) => setQ(e.target.value)} />
+        <button className="primary">Search</button>
         <select value={status} onChange={(e) => setFilter("status", e.target.value)} aria-label="Status">
           <option value="">In stock and held</option>
           <option value="draft">Drafts</option>
@@ -52,7 +63,7 @@ export function ItemsPage() {
           <option value="floor">Sales floor</option>
           <option value="back_room">Back room</option>
         </select>
-      </div>
+      </form>
       {error && <p className="error">{error}</p>}
       {data && <p className="muted">{data.total} item{data.total === 1 ? "" : "s"}{data.total > data.items.length ? `, showing ${data.items.length}` : ""}</p>}
       <table className="items">
@@ -68,6 +79,14 @@ export function ItemsPage() {
           </tr>
         </thead>
         <tbody>
+          {data && !data.items.length && (
+            <tr>
+              <td colSpan={7} className="muted">
+                {params.get("q") ? `Nothing in BOSS matches "${params.get("q")}".` : "Nothing here yet."} Items lists books already added to BOSS{status ? "" : " and committed"}. To add books, scan them in{" "}
+                <Link to="/intake">Intake</Link> (choose the consignor in the scan bar for consigned books), or use <Link to="/items/new">Add item by hand</Link>.
+              </td>
+            </tr>
+          )}
           {data?.items.map((it) => (
             <tr key={it.id}>
               <td>
