@@ -242,3 +242,32 @@ test("the Manager can change a staff email, but not to one in use", async () => 
   const after = (await call("GET", "/api/staff")).json.staff;
   assert.ok(after.some((s: { email: string }) => s.email === "jason@jasonsbooks.example"));
 });
+
+test("café items: no inventory fields, listed on the café menu, no labels", async () => {
+  const types = (await call("GET", "/api/product-types")).json.productTypes;
+  const cafe = types.find((t: { name: string }) => t.name === "Café Drink");
+  assert.equal(cafe.tracks_inventory, false);
+  const r = await call("POST", "/api/items", { kind: "other", name: "Latte, 12 oz", product_type_id: cafe.id, price: 450, quantity: 9, location_id: 1 });
+  assert.equal(r.status, 200);
+  const latte = r.json.item;
+  assert.equal(latte.sku.startsWith("C"), true);
+  assert.equal(latte.quantity, 1);
+  assert.equal(latte.location_id, null);
+  assert.equal(latte.condition, null);
+  const p = await call("PATCH", `/api/items/${latte.id}`, { condition: "good", quantity: 4, location_id: 1, price: 475 });
+  assert.equal(p.json.item.condition, null);
+  assert.equal(p.json.item.quantity, 1);
+  assert.equal(p.json.item.price, 475);
+
+  assert.ok(!(await call("GET", "/api/items?q=latte")).json.items.length, "not in the inventory list");
+  assert.equal((await call("GET", "/api/items?view=cafe")).json.items[0].name, "Latte, 12 oz");
+  const labels = await call("GET", `/api/labels.csv?ids=${latte.id}&fields=SKU`);
+  assert.equal(labels.body.trim(), "SKU", "header only");
+});
+
+test("a replacement label: one copy of one item", async () => {
+  const [odyssey] = (await call("GET", "/api/items?q=B000001")).json.items;
+  const r = await call("GET", `/api/labels.csv?ids=${odyssey.id}&copies=1&fields=SKU,Price`);
+  assert.deepEqual(r.body.trim().split("\r\n"), ["SKU,Price", "B000001,$3.00"]);
+  assert.match(String(r.res.headers["content-disposition"]), /boss-label-B000001\.csv/);
+});

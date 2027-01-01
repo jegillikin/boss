@@ -136,15 +136,16 @@ export function adminRoutes(app: FastifyInstance, db: Db) {
           return it.condition_notes ?? "";
       }
     };
-    // One label per copy, unless ?one_per_item=1.
+    // One label per copy, unless ?one_per_item=1 or ?copies=N (a replacement label). Café items get none.
     const perCopy = qs.one_per_item !== "1";
-    const rows = items.flatMap((it) => {
+    const fixed = qs.copies ? Math.min(Math.max(Number(qs.copies) || 1, 1), 999) : null;
+    const rows = items.filter((it) => (it as { tracks_inventory?: boolean }).tracks_inventory !== false).flatMap((it) => {
       const row = Object.fromEntries(fields.map((f) => [f, value(it as Record<string, unknown>, f as LabelField)]));
-      const n = perCopy ? Math.max(1, Number((it as { quantity?: number }).quantity) || 1) : 1;
+      const n = fixed ?? (perCopy ? Math.max(1, Number((it as { quantity?: number }).quantity) || 1) : 1);
       return Array.from({ length: n }, () => row);
     });
     const csv = (qs.bom === "1" ? "\uFEFF" : "") + toCsv(fields, rows);
-    const name = qs.batch_id ? `boss-labels-batch-${qs.batch_id}.csv` : "boss-labels.csv";
+    const name = qs.batch_id ? `boss-labels-batch-${qs.batch_id}.csv` : items.length === 1 ? `boss-label-${items[0]!.sku}.csv` : "boss-labels.csv";
     reply.header("Content-Type", "text/csv; charset=utf-8").header("Content-Disposition", `attachment; filename="${name}"`);
     return csv;
   });

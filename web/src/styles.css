@@ -61,6 +61,7 @@ input, select, textarea, button, .button {
   border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; min-height: 38px;
 }
 textarea { min-height: 70px; }
+input[type=checkbox], input[type=radio] { min-height: 0; padding: 0; width: auto; height: auto; flex: none; margin: 0; accent-color: var(--brand); }
 input:disabled, select:disabled { opacity: 0.6; }
 input.short { width: 80px; }
 input.scan { flex: 1; min-width: 220px; font-size: 18px; font-variant-numeric: tabular-nums; }
@@ -101,13 +102,76 @@ img.photo { width: 110px; height: 110px; object-fit: cover; border-radius: 6px; 
 .camera video { width: 100%; max-width: 480px; border-radius: 8px; background: #000; aspect-ratio: 4 / 3; object-fit: cover; }
 .describe input { min-width: 180px; }
 
+/* Tabs (Items: Inventory / Café menu) */
+.tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); margin: 4px 0 8px; }
+.tabs button { border: none; border-bottom: 3px solid transparent; border-radius: 0; background: none; padding: 8px 12px; color: var(--muted); }
+.tabs button.on { color: var(--ink); border-bottom-color: var(--accent); font-weight: 600; }
+.filters { display: flex; flex-direction: column; gap: 10px; }
+.row.search input { flex: 1; min-width: 0; }
+a.plain { color: inherit; text-decoration: none; }
+a.plain:hover { text-decoration: underline; }
+.b-sku .badge, .c-type .badge { margin-left: 6px; }
+
+/* ---------- Phones ---------- */
 @media (max-width: 720px) {
-  main { padding: 10px; }
-  table.items thead { display: none; }
-  table.items tr { display: grid; grid-template-columns: 44px 1fr auto; gap: 4px 8px; padding: 8px; border-bottom: 1px solid var(--line); }
-  table.items td { border: none; padding: 0; }
-  table.items td:nth-child(3) { grid-column: 2 / 4; }
-  header.top .who { margin-left: 0; }
+  main { padding: 10px; padding-bottom: 64px; }
+  h1 { font-size: 21px; }
+  header.top { gap: 8px 14px; padding: 8px 12px; }
+  header.top .who { margin-left: 0; width: 100%; justify-content: flex-start; font-size: 12.5px; }
+  .card { padding: 12px; }
+  .grow, input.scan, .describe input { min-width: 0; }
+  .grid { grid-template-columns: 1fr 1fr; }
+  .grid label { min-width: 0; }
+  .grid input, .grid select, .grid textarea { width: 100%; min-width: 0; }
+  .grid input[type=checkbox], .grid input[type=radio] { width: auto; }
+  .grid .wide.row > label.check { flex: 1 1 100%; }
   .scanbar { position: static; }
-  table.items td:first-child { grid-row: span 2; }
+  .scanbar form > * { flex: 1 1 40%; min-width: 0; }
+  .scanbar form > input.scan { flex: 1 1 100%; }
+  .scanbar form > label.check { flex: 0 0 auto; }
+  .scanbar form > button { flex: 1 1 30%; justify-content: center; }
+  .filters .row.wrap > select { flex: 1 1 45%; min-width: 0; }
+
+  /* Other tables scroll inside themselves instead of widening the page */
+  table:not(.list):not(.batch) { display: block; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+
+  /* Items list as cards: title and price on top, details below */
+  table.list, table.list tbody { display: block; border-radius: 10px; }
+  table.list thead { display: none; }
+  table.list tr { display: flex; flex-wrap: wrap; align-items: baseline; gap: 3px 10px; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+  table.list td { border: none; padding: 0; }
+  table.list td:empty { display: none; }
+  table.list .c-check { order: 0; flex: 0 0 20px; align-self: center; }
+  table.list .c-title { order: 1; flex: 1 1 calc(100% - 100px); min-width: 0; font-weight: 600; }
+  table.list .c-title .small { font-weight: 400; }
+  table.list .c-price { order: 2; flex: 0 0 auto; font-weight: 600; margin-left: auto; }
+  table.list .c-sku, table.list .c-type, table.list .c-cond, table.list .c-loc, table.list .c-qty { order: 3; font-size: 12.5px; color: var(--muted); }
+  table.list tr:has(.c-check) .c-sku { margin-left: 30px; }
+  table.list .c-qty::before { content: "Qty "; }
+  table.list tr.empty td { flex: 1 1 100%; }
+
+  /* Intake rows as cards */
+  table.batch, table.batch tbody { display: block; }
+  table.batch thead { display: none; }
+  table.batch tr:not(.subrow) {
+    display: grid; gap: 6px 10px; padding: 10px 12px; border-bottom: 1px solid var(--line);
+    grid-template-columns: 40px minmax(0, 1fr) auto auto;
+    grid-template-areas: "thumb sku sku actions" "thumb title title title" "cond cond qty price" "market market market market";
+  }
+  table.batch td { border: none; padding: 0; }
+  table.batch .b-thumb { grid-area: thumb; }
+  table.batch .b-sku { grid-area: sku; }
+  table.batch .b-title { grid-area: title; }
+  table.batch .b-cond { grid-area: cond; display: flex; gap: 10px; align-items: center; }
+  table.batch .b-cond select { flex: 1; min-width: 0; }
+  table.batch .b-qty { grid-area: qty; }
+  table.batch .b-price { grid-area: price; }
+  table.batch .b-market { grid-area: market; }
+  table.batch .b-market:empty { display: none; }
+  table.batch .b-actions { grid-area: actions; }
+  table.batch tr.subrow { display: block; padding: 0 12px 12px; border-bottom: 1px solid var(--line); }
+  table.batch tr.subrow td { display: block; }
+  table.batch tr.subrow td:first-child { display: none; }
+  .describe > * { flex: 1 1 100%; }
+  .describe select, .describe input.short { flex: 1 1 40%; }
 }

@@ -31,7 +31,9 @@ To update after pulling new code: `cloudron update --app boss.jasonsbooksandcoff
 
 - **Intake:** start a batch, set condition, location and consignor in the scan bar (they stick until changed), then scan with a USB scanner or tap **Camera** on a phone. Each row fills in its title and price within seconds. Fix anything in place, then **Commit batch** and **Download CSV for DYMO**.
 - **Books BOSS can't find:** a row says "Not found: add a title" and shows fields to type it in. An ISBN with a wrong check digit offers "Add it anyway".
-- **Gift and café items:** **Add item by hand**. They get G and C SKUs.
+- **Gift items** (including crafters' wares, consigned or not): **Add item by hand → Gift**. They get G SKUs and are stocked like books.
+- **Café items:** **Items → Café menu → Add café item**. They get C SKUs and are menu entries, not stock: no condition, location, quantity, consignor or labels.
+- **Replacement label:** open the item and use **Replacement label** to download a one-label CSV for DYMO Connect.
 - **Install as an app:** open BOSS in Safari and choose Share → Add to Home Screen (iPhone, iPad), or Install in Chrome (Android, Mac).
 
 ## Local development

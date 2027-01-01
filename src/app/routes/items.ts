@@ -23,7 +23,7 @@ export function itemRoutes(app: FastifyInstance, db: Db, photoDir: string) {
   mkdirSync(photoDir, { recursive: true });
 
   app.get("/api/product-types", anyStaff, async () => {
-    const { rows } = await db.query("SELECT id, name, taxable_default, is_book, sku_prefix FROM product_type ORDER BY id");
+    const { rows } = await db.query("SELECT id, name, taxable_default, is_book, tracks_inventory, sku_prefix FROM product_type ORDER BY id");
     return { productTypes: rows };
   });
 
@@ -38,6 +38,8 @@ export function itemRoutes(app: FastifyInstance, db: Db, photoDir: string) {
     if (qs.status && (STATUSES as readonly string[]).includes(qs.status)) add("i.status = ?", qs.status);
     else where.push("i.status IN ('in_stock', 'held')");
     if (qs.product_type_id) add("i.product_type_id = ?", Number(qs.product_type_id));
+    // Inventory by default; ?view=cafe lists the café menu (sold by SKU, not stocked).
+    where.push(qs.view === "cafe" ? "NOT pt.tracks_inventory" : "pt.tracks_inventory");
     if (qs.consignor_id) add("i.consignor_id = ?", Number(qs.consignor_id));
     if (qs.location_id === "none") where.push("i.location_id IS NULL");
     else if (qs.location_id) add("i.location_id = ?", Number(qs.location_id));
@@ -56,7 +58,7 @@ export function itemRoutes(app: FastifyInstance, db: Db, photoDir: string) {
     const offset = Math.max(Number(qs.offset) || 0, 0);
     const whereSql = where.join(" AND ") || "true";
     const total = await db.query<{ n: number }>(
-      `SELECT count(*)::int AS n FROM item i LEFT JOIN work w ON w.id = i.work_id WHERE ${whereSql}`,
+      `SELECT count(*)::int AS n FROM item i JOIN product_type pt ON pt.id = i.product_type_id LEFT JOIN work w ON w.id = i.work_id WHERE ${whereSql}`,
       params,
     );
     const items = await getItems(db, `${whereSql}`, params, `i.updated_at DESC LIMIT ${limit} OFFSET ${offset}`);
@@ -83,8 +85,8 @@ export function itemRoutes(app: FastifyInstance, db: Db, photoDir: string) {
   app.patch("/api/items/:id", inv, async (req) => {
     const id = idParam(req.params);
     const b = body(req.body);
-    const cur = await db.query<{ status: string; work_id: number | null; price: number | null; condition: string | null; rare: boolean }>(
-      "SELECT status, work_id, price, condition, rare FROM item WHERE id = $1",
+    const cur = await db.query<{ status: string; work_id: number | null; price: number | null; condition: string | null; rare: boolean; product_type_id: number }>(
+      "SELECT status, work_id, price, condition, rare, product_type_id FROM item WHERE id = $1",
       [id],
     );
     const before = cur.rows[0];
@@ -116,6 +118,11 @@ export function itemRoutes(app: FastifyInstance, db: Db, photoDir: string) {
         fields.price = p;
         fields.price_overridden = true;
       }
+    }
+    // Café items carry no inventory fields, whatever the request sends.
+    const targetType = (fields.product_type_id as number | undefined) ?? before.product_type_id;
+    if (!(await tracksInventory(db, targetType))) {
+      Object.assign(fields, { condition: null, jacket_condition: null, location_id: null, consignor_id: null, consignor_split_pct: null, quantity: 1, rare: false });
     }
     await checkLocation(db, fields.location_id as number | null | undefined);
     const reset = fields.price_reset === true;
@@ -186,7 +193,8 @@ export function itemRoutes(app: FastifyInstance, db: Db, photoDir: string) {
     const productTypeId = int(b, "product_type_id", { min: 1, required: true })!;
     const price = cents(b, "price") ?? null;
     if (!batchId && price === null) throw new HttpProblem(400, "A price is required for items added outside a batch.");
-    const locationId = int(b, "location_id", { min: 1 }) ?? null;
+    const tracked = await tracksInventory(db, productTypeId);
+    const locationId = tracked ? (int(b, "location_id", { min: 1 }) ?? null) : null;
     await checkLocation(db, locationId);
     if (batchId) {
       const bt = await db.query<{ status: string }>("SELECT status FROM intake_batch WHERE id = $1", [batchId]);
@@ -214,10 +222,11 @@ export function itemRoutes(app: FastifyInstance, db: Db, photoDir: string) {
          VALUES ($1, $2, $3, $4, $5, $6::int, $6::int IS NOT NULL, $7, $8, $9, $10, $11, $12, $13, $14, $15) RETURNING id`,
         [
           sku, workId, name, productTypeId,
-          kind === "book" ? (oneOf(b, "condition", STORE_CONDITIONS) ?? "good") : null,
-          price, int(b, "quantity", { min: 1, max: 9999 }) ?? 1,
+          kind === "book" && tracked ? (oneOf(b, "condition", STORE_CONDITIONS) ?? "good") : null,
+          price, tracked ? (int(b, "quantity", { min: 1, max: 9999 }) ?? 1) : 1,
           batchId ? "draft" : "in_stock",
-          int(b, "consignor_id", { min: 1 }) ?? null, int(b, "consignor_split_pct", { min: 0, max: 100 }) ?? null,
+          tracked ? (int(b, "consignor_id", { min: 1 }) ?? null) : null,
+          tracked ? (int(b, "consignor_split_pct", { min: 0, max: 100 }) ?? null) : null,
           locationId,
           batchId, req.staff!.id, str(b, "isbn_raw", { max: 40 }) ?? null, str(b, "condition_notes", { max: 1000 }) ?? null,
         ],
@@ -265,4 +274,10 @@ export function itemRoutes(app: FastifyInstance, db: Db, photoDir: string) {
     const [item] = await getItems(db, "i.id = $1", [id]);
     return { item };
   });
+}
+
+async function tracksInventory(db: Db, productTypeId: number): Promise<boolean> {
+  const { rows } = await db.query<{ tracks_inventory: boolean }>("SELECT tracks_inventory FROM product_type WHERE id = $1", [productTypeId]);
+  if (!rows[0]) throw new HttpProblem(400, "Unknown product type.");
+  return rows[0].tracks_inventory;
 }

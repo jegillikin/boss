@@ -82,7 +82,7 @@ export function BatchPage() {
 
       {!committed && <ScanBar batchId={id} consignors={consignors} locations={locations} onAdded={reload} />}
 
-      <table className="items">
+      <table className="batch">
         <thead>
           <tr>
             <th></th>
@@ -296,14 +296,14 @@ function ItemRow({ item, editable, onChange, onDeleted }: { item: Item; editable
   return (
     <>
       <tr className={item.pricing_status === "failed" || item.metadata_status === "failed" ? "warn" : ""}>
-        <td className="thumb">
+        <td className="thumb b-thumb">
           {item.cover ? <img src={item.cover} alt="" loading="lazy" /> : <span className="nocover" />}
         </td>
-        <td className="mono">
+        <td className="mono b-sku">
           <Link to={`/items/${item.id}`}>{item.sku}</Link>
           {item.consignor_name && <div className="badge">{item.consignor_name}</div>}
         </td>
-        <td>
+        <td className="b-title">
           <div className={looking ? "muted" : ""}>{title}</div>
           <div className="muted small">
             {[item.authors?.join(", "), item.format, item.pub_year, item.isbn13 ?? item.isbn_raw, item.location_name].filter(Boolean).join(" · ")}
@@ -311,7 +311,7 @@ function ItemRow({ item, editable, onChange, onDeleted }: { item: Item; editable
           {err && <div className="error small">{err}</div>}
           {item.pricing_error && <div className="error small">Price lookup: {item.pricing_error.slice(0, 160)}</div>}
         </td>
-        <td>
+        <td className="b-cond">
           <select value={item.condition ?? ""} disabled={!editable} onChange={(e) => save({ condition: e.target.value })} aria-label="Condition">
             {CONDITIONS.map((c) => (
               <option key={c.value} value={c.value}>
@@ -323,10 +323,10 @@ function ItemRow({ item, editable, onChange, onDeleted }: { item: Item; editable
             <input type="checkbox" checked={item.rare} disabled={!editable} onChange={(e) => save({ rare: e.target.checked })} /> Rare
           </label>
         </td>
-        <td className="num">
+        <td className="num b-qty" data-label="Qty">
           <QtyInput item={item} disabled={!editable} onSave={(q) => save({ quantity: q })} />
         </td>
-        <td className="num">
+        <td className="num b-price">
           <PriceInput item={item} disabled={!editable} onSave={(c) => save({ price: c })} />
           {item.price_overridden && item.suggested_price !== null && (
             <div className="small">
@@ -336,7 +336,7 @@ function ItemRow({ item, editable, onChange, onDeleted }: { item: Item; editable
             </div>
           )}
         </td>
-        <td className="small">
+        <td className="small b-market">
           {item.pricing_status === "pending" ? (
             <span className="muted">Checking prices…</span>
           ) : (
@@ -354,7 +354,7 @@ function ItemRow({ item, editable, onChange, onDeleted }: { item: Item; editable
             </>
           )}
         </td>
-        <td>
+        <td className="b-actions">
           {editable && (
             <div className="actions">
               <button className="link" onClick={() => photo.current?.click()}>
@@ -376,7 +376,7 @@ function ItemRow({ item, editable, onChange, onDeleted }: { item: Item; editable
         </td>
       </tr>
       {editable && (describing || item.title?.startsWith("ISBN ")) && (
-        <tr>
+        <tr className="subrow">
           <td></td>
           <td colSpan={7}>
             <Describe item={item} onDone={(i) => (onChange(i), setDescribing(false))} />
@@ -463,35 +463,48 @@ function CommitPanel({ batchId, items, pending, onDone }: { batchId: number; ite
   );
 }
 
-export function LabelExport({ batchId, ids }: { batchId?: number; ids?: number[] }) {
+/**
+ * Label CSV for DYMO Connect. With `single`, it's a replacement label for one
+ * item: choose how many labels (default 1) instead of one per copy.
+ */
+export function LabelExport({ batchId, ids, single }: { batchId?: number; ids?: number[]; single?: boolean }) {
   const { data } = useData<{ templates: { id: number; name: string; fields: string[] }[]; fields: string[] }>("/api/label-templates");
   const [templateId, setTemplateId] = useState<string>("");
   const [bom, setBom] = useState(false);
+  const [copies, setCopies] = useState("1");
   const tpl = data?.templates.find((t) => String(t.id) === templateId) ?? data?.templates[1] ?? data?.templates[0];
   if (!data || !tpl) return null;
   const qs = new URLSearchParams({ template_id: String(tpl.id), ...(bom ? { bom: "1" } : {}) });
   if (batchId) qs.set("batch_id", String(batchId));
   if (ids) qs.set("ids", ids.join(","));
+  if (single) qs.set("copies", String(Math.max(1, Number(copies) || 1)));
   return (
     <div className="card">
-      <h2>Labels</h2>
+      <h2>{single ? "Replacement label" : "Labels"}</h2>
       <div className="row wrap">
-        <select value={String(tpl.id)} onChange={(e) => setTemplateId(e.target.value)}>
+        <select value={String(tpl.id)} onChange={(e) => setTemplateId(e.target.value)} aria-label="Label template">
           {data.templates.map((t) => (
             <option key={t.id} value={t.id}>
               {t.name}
             </option>
           ))}
         </select>
+        {single && (
+          <label className="check">
+            Labels
+            <input className="short" inputMode="numeric" value={copies} onChange={(e) => setCopies(e.target.value.replace(/\D/g, ""))} aria-label="Number of labels" />
+          </label>
+        )}
         <a className="button" href={`/api/labels.csv?${qs}`} download>
           Download CSV for DYMO
         </a>
       </div>
-      <p className="muted small">Fields: {tpl.fields.join(", ")}. One label per copy.</p>
+      <p className="muted small">
+        Fields: {tpl.fields.join(", ")}. {single ? "Open the file in DYMO Connect with your label design, then print." : "One label per copy."}
+      </p>
       <label className="small check">
         <input type="checkbox" checked={bom} onChange={(e) => setBom(e.target.checked)} /> Add byte-order mark (if accents print wrong)
       </label>
     </div>
   );
 }
-

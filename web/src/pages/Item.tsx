@@ -3,6 +3,7 @@ import { Link, useParams } from "react-router-dom";
 import { CONDITIONS, FLAG_LABELS, money, parseMoney, patch, post, type Consignor, type Item, type Location, type ProductType } from "../api.ts";
 import { can, useStaff } from "../App.tsx";
 import { useData } from "../hooks.ts";
+import { LabelExport } from "./Batch.tsx";
 
 interface Quote {
   id: number;
@@ -50,7 +51,7 @@ export function ItemPage() {
             {[item.authors?.join(", "), item.publisher, item.pub_year, item.binding ?? item.format, item.isbn13].filter(Boolean).join(" · ")}
           </p>
           <p>
-            <span className="badge">{item.status.replace("_", " ")}</span> <span className="badge">{item.product_type}</span>
+            <span className="badge">{item.tracks_inventory ? item.status.replace("_", " ") : "on the café menu"}</span> <span className="badge">{item.product_type}</span>
             {item.pricing_flags.map((f) => (
               <span key={f} className="badge">
                 {FLAG_LABELS[f] ?? f}
@@ -62,8 +63,9 @@ export function ItemPage() {
 
       <ItemForm item={item} types={types} consignors={consignors} locations={locations} editable={editable} onSaved={onSaved} />
       {editable && item.work_id && <WorkForm item={item} onSaved={onSaved} />}
+      {item.tracks_inventory && can(staff, "inventory") && <LabelExport ids={[item.id]} single />}
 
-      {editable && (
+      {editable && item.tracks_inventory && (
         <div className="card">
           <h2>Photos</h2>
           <div className="row wrap">
@@ -111,25 +113,38 @@ function ItemForm({ item, types, consignors, locations, editable, onSaved }: { i
   const [msg, setMsg] = useState<string | null>(null);
   useEffect(() => setF(toForm(item)), [item]);
   const set = (k: keyof ReturnType<typeof toForm>, v: string | boolean) => setF((x) => ({ ...x, [k]: v }));
+  // Which fields apply depends on the type chosen: café items are menu entries (no stock fields);
+  // condition and edition details are for books.
+  const type = types.find((t) => String(t.id) === f.product_type_id);
+  const tracked = type ? type.tracks_inventory : item.tracks_inventory;
+  const bookish = type ? type.is_book : item.is_book;
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     const price = parseMoney(f.price);
     if (Number.isNaN(price)) return setMsg("Price doesn't look like an amount.");
     const body: Record<string, unknown> = {
-      condition: f.condition || null,
-      condition_notes: f.condition_notes,
-      signed: f.signed,
-      first_edition: f.first_edition,
-      rare: f.rare,
-      location_id: f.location_id ? Number(f.location_id) : null,
-      quantity: Number(f.quantity) || 0,
       product_type_id: Number(f.product_type_id),
-      consignor_id: f.consignor_id ? Number(f.consignor_id) : null,
-      consignor_split_pct: f.consignor_split_pct ? Number(f.consignor_split_pct) : null,
       taxable_override: f.taxable === "default" ? null : f.taxable === "yes",
       cost: parseMoney(f.cost),
     };
+    if (tracked) {
+      Object.assign(body, {
+        location_id: f.location_id ? Number(f.location_id) : null,
+        quantity: Number(f.quantity) || 0,
+        consignor_id: f.consignor_id ? Number(f.consignor_id) : null,
+        consignor_split_pct: f.consignor_split_pct ? Number(f.consignor_split_pct) : null,
+      });
+    }
+    if (tracked && bookish) {
+      Object.assign(body, {
+        condition: f.condition || null,
+        condition_notes: f.condition_notes,
+        signed: f.signed,
+        first_edition: f.first_edition,
+        rare: f.rare,
+      });
+    }
     if (price !== item.price) body.price = price;
     if (!item.work_id) body.name = f.name;
     try {
@@ -152,6 +167,7 @@ function ItemForm({ item, types, consignors, locations, editable, onSaved }: { i
       <label>
         Price
         <input inputMode="decimal" value={f.price} disabled={!editable} onChange={(e) => set("price", e.target.value)} />
+        {bookish && (
         <span className="small muted">
           Suggested {money(item.suggested_price) || "none"}
           {item.price_overridden && editable && item.suggested_price !== null && (
@@ -163,7 +179,9 @@ function ItemForm({ item, types, consignors, locations, editable, onSaved }: { i
             </>
           )}
         </span>
+        )}
       </label>
+      {tracked && bookish && (
       <label>
         Condition
         <select value={f.condition} disabled={!editable} onChange={(e) => set("condition", e.target.value)}>
@@ -175,6 +193,7 @@ function ItemForm({ item, types, consignors, locations, editable, onSaved }: { i
           ))}
         </select>
       </label>
+      )}
       <label>
         Type
         <select value={f.product_type_id} disabled={!editable} onChange={(e) => set("product_type_id", e.target.value)}>
@@ -193,6 +212,7 @@ function ItemForm({ item, types, consignors, locations, editable, onSaved }: { i
           <option value="no">Not taxed</option>
         </select>
       </label>
+      {tracked && (
       <label>
         Location
         <select value={f.location_id} disabled={!editable} onChange={(e) => set("location_id", e.target.value)}>
@@ -206,14 +226,18 @@ function ItemForm({ item, types, consignors, locations, editable, onSaved }: { i
             ))}
         </select>
       </label>
+      )}
+      {tracked && (
       <label>
         Quantity
         <input inputMode="numeric" value={f.quantity} disabled={!editable} onChange={(e) => set("quantity", e.target.value)} />
       </label>
+      )}
       <label>
         Cost
         <input inputMode="decimal" value={f.cost} disabled={!editable} onChange={(e) => set("cost", e.target.value)} />
       </label>
+      {tracked && (
       <label>
         Consignor
         <select value={f.consignor_id} disabled={!editable} onChange={(e) => set("consignor_id", e.target.value)}>
@@ -225,12 +249,15 @@ function ItemForm({ item, types, consignors, locations, editable, onSaved }: { i
           ))}
         </select>
       </label>
-      {f.consignor_id && (
+      )}
+      {tracked && f.consignor_id && (
         <label>
           Consignor's share %
           <input inputMode="numeric" value={f.consignor_split_pct} disabled={!editable} onChange={(e) => set("consignor_split_pct", e.target.value)} />
         </label>
       )}
+      {tracked && bookish && (
+      <>
       <label className="wide">
         Condition notes
         <textarea value={f.condition_notes} disabled={!editable} onChange={(e) => set("condition_notes", e.target.value)} />
@@ -246,6 +273,9 @@ function ItemForm({ item, types, consignors, locations, editable, onSaved }: { i
           <input type="checkbox" checked={f.rare} disabled={!editable} onChange={(e) => set("rare", e.target.checked)} /> Rare (price by hand)
         </label>
       </div>
+      </>
+      )}
+      {!tracked && <p className="wide muted small">Café items are sold by SKU from the menu, so they have no condition, location, quantity or consignor.</p>}
       {editable && (
         <div className="wide row">
           <button className="primary">Save</button>

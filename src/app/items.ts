@@ -6,7 +6,7 @@ import type { Queryable } from "./db.ts";
 export const ITEM_SELECT = `
   SELECT i.id, i.sku, i.status, i.condition, i.jacket_condition, i.condition_notes, i.signed, i.first_edition, i.rare,
          i.price, i.suggested_price, i.price_overridden, i.cost, i.quantity, i.location_id, loc.name AS location_name,
-         i.taxable_override, i.product_type_id, pt.name AS product_type, pt.taxable_default, pt.is_book,
+         i.taxable_override, i.product_type_id, pt.name AS product_type, pt.taxable_default, pt.is_book, pt.tracks_inventory,
          i.consignor_id, c.name AS consignor_name, i.consignor_split_pct,
          i.metadata_status, i.pricing_status, i.pricing_error, i.pricing_flags, i.intake_batch_id,
          i.name, i.isbn_raw, i.created_at, i.updated_at,

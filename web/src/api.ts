@@ -86,6 +86,7 @@ export interface Item {
   product_type: string;
   taxable_default: boolean;
   is_book: boolean;
+  tracks_inventory: boolean;
   consignor_id: number | null;
   consignor_name: string | null;
   consignor_split_pct: number | null;
@@ -160,6 +161,7 @@ export interface ProductType {
   name: string;
   taxable_default: boolean;
   is_book: boolean;
+  tracks_inventory: boolean;
   sku_prefix: string;
 }
 

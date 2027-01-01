@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { conditionLabel, money, type Consignor, type Item, type Location } from "../api.ts";
 import { useData } from "../hooks.ts";
@@ -7,6 +7,7 @@ import { LabelExport } from "./Batch.tsx";
 export function ItemsPage() {
   const [params, setParams] = useSearchParams();
   const [q, setQ] = useState(params.get("q") ?? "");
+  const cafe = params.get("view") === "cafe";
   const status = params.get("status") ?? "";
   const locationId = params.get("location_id") ?? "";
   const consignorId = params.get("consignor_id") ?? "";
@@ -32,100 +33,150 @@ export function ItemsPage() {
     else next.delete(k);
     setParams(next);
   };
+  const setView = (view: "" | "cafe") => {
+    setSelected([]);
+    setParams(view ? { view } : {});
+    setQ("");
+  };
   const toggle = (id: number) => setSelected((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id]));
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    const next = new URLSearchParams(params);
+    if (q) next.set("q", q);
+    else next.delete("q");
+    setParams(next, { replace: true });
+    reload();
+  };
 
   return (
     <>
-      <div className="row between">
+      <div className="row between wrap">
         <h1>Items</h1>
-        <Link to="/items/new" className="button">
-          Add item by hand
+        <Link to={cafe ? "/items/new?kind=cafe" : "/items/new"} className="button">
+          {cafe ? "Add café item" : "Add item by hand"}
         </Link>
       </div>
-      <form
-        className="card row wrap"
-        onSubmit={(e) => {
-          e.preventDefault();
-          const next = new URLSearchParams(params);
-          if (q) next.set("q", q);
-          else next.delete("q");
-          setParams(next, { replace: true });
-          reload();
-        }}
-      >
-        <input className="grow" autoFocus placeholder="Search books already in BOSS: title, author, ISBN or SKU" value={q} onChange={(e) => setQ(e.target.value)} />
-        <button className="primary">Search</button>
-        <select value={status} onChange={(e) => setFilter("status", e.target.value)} aria-label="Status">
-          <option value="">In stock and held</option>
-          <option value="draft">Drafts</option>
-          <option value="sold">Sold</option>
-          <option value="removed">Removed</option>
-        </select>
-        <select value={locationId} onChange={(e) => setFilter("location_id", e.target.value)} aria-label="Location">
-          <option value="">Any location</option>
-          {locations.map((l) => (
-            <option key={l.id} value={l.id}>
-              {l.name}
-              {l.active ? "" : " (retired)"}
-            </option>
-          ))}
-          <option value="none">No location set</option>
-        </select>
-        {consignors.length > 0 && (
-          <select value={consignorId} onChange={(e) => setFilter("consignor_id", e.target.value)} aria-label="Consignor">
-            <option value="">Any owner</option>
-            {consignors.map((c) => (
-              <option key={c.id} value={c.id}>
-                Consigned: {c.name}
-              </option>
-            ))}
-          </select>
+      <div className="tabs" role="tablist">
+        <button role="tab" aria-selected={!cafe} className={!cafe ? "on" : ""} onClick={() => setView("")}>
+          Inventory
+        </button>
+        <button role="tab" aria-selected={cafe} className={cafe ? "on" : ""} onClick={() => setView("cafe")}>
+          Café menu
+        </button>
+      </div>
+
+      <form className="card filters" onSubmit={submit}>
+        <div className="row search">
+          <input
+            autoFocus
+            placeholder={cafe ? "Search the café menu" : "Search books already in BOSS: title, author, ISBN or SKU"}
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+          />
+          <button className="primary">Search</button>
+        </div>
+        {!cafe && (
+          <div className="row wrap">
+            <select value={status} onChange={(e) => setFilter("status", e.target.value)} aria-label="Status">
+              <option value="">In stock and held</option>
+              <option value="draft">Drafts</option>
+              <option value="sold">Sold</option>
+              <option value="removed">Removed</option>
+            </select>
+            <select value={locationId} onChange={(e) => setFilter("location_id", e.target.value)} aria-label="Location">
+              <option value="">Any location</option>
+              {locations.map((l) => (
+                <option key={l.id} value={l.id}>
+                  {l.name}
+                  {l.active ? "" : " (retired)"}
+                </option>
+              ))}
+              <option value="none">No location set</option>
+            </select>
+            {consignors.length > 0 && (
+              <select value={consignorId} onChange={(e) => setFilter("consignor_id", e.target.value)} aria-label="Consignor">
+                <option value="">Any owner</option>
+                {consignors.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    Consigned: {c.name}
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
         )}
       </form>
+
       {error && <p className="error">{error}</p>}
-      {data && <p className="muted">{data.total} item{data.total === 1 ? "" : "s"}{data.total > data.items.length ? `, showing ${data.items.length}` : ""}</p>}
-      <table className="items">
+      {data && (
+        <p className="muted">
+          {data.total} {cafe ? "menu item" : "item"}
+          {data.total === 1 ? "" : "s"}
+          {data.total > data.items.length ? `, showing ${data.items.length}` : ""}
+        </p>
+      )}
+
+      <table className={`list ${cafe ? "cafe" : ""}`}>
         <thead>
           <tr>
-            <th></th>
-            <th>SKU</th>
-            <th>Title</th>
-            <th>Type</th>
-            <th>Condition</th>
-            <th>Location</th>
-            <th className="num">Qty</th>
-            <th className="num">Price</th>
+            {!cafe && <th className="c-check"></th>}
+            <th className="c-sku">SKU</th>
+            <th className="c-title">{cafe ? "Name" : "Title"}</th>
+            <th className="c-type">Type</th>
+            {!cafe && <th className="c-cond">Condition</th>}
+            {!cafe && <th className="c-loc">Location</th>}
+            {!cafe && <th className="c-qty num">Qty</th>}
+            <th className="c-price num">Price</th>
           </tr>
         </thead>
         <tbody>
           {data && !data.items.length && (
-            <tr>
+            <tr className="empty">
               <td colSpan={8} className="muted">
-                {params.get("q") ? `Nothing in BOSS matches "${params.get("q")}".` : "Nothing here yet."} Items lists books already added to BOSS{status ? "" : " and committed"}. To add books, scan them in{" "}
-                <Link to="/intake">Intake</Link> (choose the consignor in the scan bar for consigned books), or use <Link to="/items/new">Add item by hand</Link>.
+                {params.get("q") ? `Nothing matches "${params.get("q")}". ` : "Nothing here yet. "}
+                {cafe ? (
+                  <>
+                    Add drinks and food with <Link to="/items/new?kind=cafe">Add café item</Link>.
+                  </>
+                ) : (
+                  <>
+                    Items lists books already added to BOSS{status ? "" : " and committed"}. To add books, scan them in <Link to="/intake">Intake</Link>, or use{" "}
+                    <Link to="/items/new">Add item by hand</Link>.
+                  </>
+                )}
               </td>
             </tr>
           )}
           {data?.items.map((it) => (
             <tr key={it.id}>
-              <td>
-                <input type="checkbox" checked={selected.includes(it.id)} onChange={() => toggle(it.id)} aria-label={`Select ${it.sku}`} />
-              </td>
-              <td className="mono">
+              {!cafe && (
+                <td className="c-check">
+                  <input type="checkbox" checked={selected.includes(it.id)} onChange={() => toggle(it.id)} aria-label={`Select ${it.sku}`} />
+                </td>
+              )}
+              <td className="c-sku mono">
                 <Link to={`/items/${it.id}`}>{it.sku}</Link>
               </td>
-              <td>
-                {it.display_title}
-                <div className="muted small">{[it.authors?.join(", "), it.format, it.pub_year].filter(Boolean).join(" · ")}</div>
+              <td className="c-title">
+                <Link to={`/items/${it.id}`} className="plain">
+                  {it.display_title}
+                </Link>
+                {!cafe && [it.authors?.join(", "), it.format, it.pub_year].some(Boolean) && (
+                  <div className="muted small">{[it.authors?.join(", "), it.format, it.pub_year].filter(Boolean).join(" · ")}</div>
+                )}
               </td>
-              <td>
+              <td className="c-type">
                 {it.product_type}
-                {it.consignor_name && <div className="badge">{it.consignor_name}</div>}
+                {it.consignor_name && <span className="badge">{it.consignor_name}</span>}
               </td>
-              <td>{conditionLabel(it.condition)}</td>
-              <td>{it.location_name}</td>
-              <td className="num">{it.quantity}</td>
-              <td className="num">{money(it.price)}</td>
+              {!cafe && <td className="c-cond">{conditionLabel(it.condition)}</td>}
+              {!cafe && <td className="c-loc">{it.location_name}</td>}
+              {!cafe && (
+                <td className="c-qty num" data-label="Qty">
+                  {it.quantity}
+                </td>
+              )}
+              <td className="c-price num">{money(it.price)}</td>
             </tr>
           ))}
         </tbody>
