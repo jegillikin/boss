@@ -28,7 +28,7 @@ npm run typecheck
 | 7 | Camera and scanner reads | `npm run scanner:tunnel` + `cloudflared` | `brew install cloudflared`; or a Cloudron Surfer app |
 | 8 | DYMO label import | `npm run dymo:sample` | DYMO Connect and the LabelWriter 550 |
 
-`npm run schema:check` also loads the first draft database schema ([db/schema.sql](db/schema.sql)) into an in-memory PostgreSQL and checks the store-credit and consignment ledgers balance.
+`npm run schema:check` also loads the first draft database schema ([db/migrations/001_init.sql](db/migrations/001_init.sql)) into an in-memory PostgreSQL and checks the store-credit and consignment ledgers balance.
 
 ### 1–3. Square
 
@@ -93,6 +93,6 @@ src/server/    webhook receiver and Square signature check
 src/dymo/      sample label CSV
 src/db/        schema check with PGlite
 src/lib/       CSV, ISBN, HTTP helpers
-db/schema.sql  first-draft PostgreSQL schema
+db/migrations/001_init.sql  first-draft PostgreSQL schema
 scanner/       camera and scanner test page (Vite)
 ```

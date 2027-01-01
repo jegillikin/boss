@@ -1,5 +1,5 @@
 /**
- * Loads db/schema.sql into an in-memory PostgreSQL (PGlite) and runs a
+ * Loads db/migrations/001_init.sql into an in-memory PostgreSQL (PGlite) and runs a
  * buyback -> sale-with-credit -> consignment scenario to check the ledgers.
  *
  *   npm run schema:check
@@ -8,7 +8,7 @@ import { readFileSync } from "node:fs";
 import { PGlite } from "@electric-sql/pglite";
 
 const db = new PGlite();
-await db.exec(readFileSync("db/schema.sql", "utf8"));
+await db.exec(readFileSync("db/migrations/001_init.sql", "utf8"));
 console.log("Schema loaded.");
 
 const one = async <T>(sql: string, params: unknown[] = []) => (await db.query<T>(sql, params)).rows[0]!;
