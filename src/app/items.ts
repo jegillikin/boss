@@ -9,7 +9,8 @@ export const ITEM_SELECT = `
          i.taxable_override, i.product_type_id, pt.name AS product_type, pt.taxable_default, pt.is_book, pt.tracks_inventory,
          i.consignor_id, c.name AS consignor_name, i.consignor_split_pct,
          i.metadata_status, i.pricing_status, i.pricing_error, i.pricing_flags, i.intake_batch_id,
-         i.name, i.isbn_raw, i.created_at, i.updated_at,
+         i.name, i.isbn_raw, i.created_at, i.updated_at, i.stocked_at, i.removed_at,
+         i.category_id, cat.code AS category_code, cat.name AS category_name, i.category_source, i.category_review, i.category_basis,
          w.id AS work_id, w.isbn13, w.isbn10, w.title, w.subtitle, w.authors, w.publisher, w.pub_year,
          w.binding, w.format, w.pages, w.list_price, coalesce(w.list_price, w.addon_list_price) AS list_price_any,
          coalesce(ph.path, w.cover_path) AS cover,
@@ -19,6 +20,7 @@ export const ITEM_SELECT = `
   LEFT JOIN work w ON w.id = i.work_id
   LEFT JOIN consignor c ON c.id = i.consignor_id
   LEFT JOIN location loc ON loc.id = i.location_id
+  LEFT JOIN category cat ON cat.id = i.category_id
   LEFT JOIN LATERAL (SELECT path FROM item_photo WHERE item_id = i.id ORDER BY is_cover DESC, id LIMIT 1) ph ON true
   LEFT JOIN LATERAL (SELECT offer_count, offers, basis FROM price_quote WHERE item_id = i.id ORDER BY fetched_at DESC, id DESC LIMIT 1) q ON true`;
 

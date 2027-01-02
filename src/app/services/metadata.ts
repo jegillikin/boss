@@ -13,6 +13,9 @@ export interface Metadata {
   listPriceCents: number | null;
   coverUrl: string | null;
   description: string | null;
+  /** Subject headings, BISAC strings and categories from every source, for genre routing. */
+  subjects: string[];
+  dewey: string | null;
 }
 
 const year = (s: string | null | undefined) => {
@@ -36,6 +39,8 @@ async function fromIsbndb(isbn13: string): Promise<Metadata | null> {
     listPriceCents: b.listPriceCents,
     coverUrl: b.coverUrl,
     description: null,
+    subjects: b.subjects,
+    dewey: b.dewey,
   };
 }
 
@@ -49,6 +54,8 @@ async function fromOpenLibrary(isbn13: string): Promise<Metadata | null> {
     publish_date?: string;
     number_of_pages?: number;
     cover?: { medium?: string; large?: string };
+    subjects?: { name: string }[];
+    classifications?: { dewey_decimal_class?: string[] };
   }>>(`https://openlibrary.org/api/books?bibkeys=${key}&format=json&jscmd=data`);
   const b = data[key];
   if (!b?.title) return null;
@@ -64,6 +71,8 @@ async function fromOpenLibrary(isbn13: string): Promise<Metadata | null> {
     listPriceCents: null,
     coverUrl: b.cover?.large ?? b.cover?.medium ?? null,
     description: null,
+    subjects: (b.subjects ?? []).map((x) => x.name).filter(Boolean).slice(0, 25),
+    dewey: b.classifications?.dewey_decimal_class?.[0] ?? null,
   };
 }
 
@@ -77,6 +86,7 @@ async function fromGoogle(isbn13: string): Promise<Metadata | null> {
     pageCount?: number;
     description?: string;
     imageLinks?: { thumbnail?: string };
+    categories?: string[];
   } }[] }>(`https://www.googleapis.com/books/v1/volumes?q=isbn:${isbn13}`);
   const v = data.items?.[0]?.volumeInfo;
   if (!v?.title) return null;
@@ -92,6 +102,8 @@ async function fromGoogle(isbn13: string): Promise<Metadata | null> {
     listPriceCents: null,
     coverUrl: v.imageLinks?.thumbnail?.replace(/^http:/, "https:") ?? null,
     description: v.description ?? null,
+    subjects: v.categories ?? [],
+    dewey: null,
   };
 }
 
@@ -109,16 +121,28 @@ export async function lookupMetadata(isbn13: string): Promise<Metadata | null> {
       return null;
     }
   };
+  // ISBNdb first; Open Library and Google Books fill gaps (cover, authors) and add
+  // subject evidence for genre routing when ISBNdb has little.
+  const merge = (a: Metadata, b: Metadata | null): Metadata =>
+    !b
+      ? a
+      : {
+          ...a,
+          coverUrl: a.coverUrl ?? b.coverUrl,
+          authors: a.authors.length ? a.authors : b.authors,
+          description: a.description ?? b.description,
+          subjects: [...new Set([...a.subjects, ...b.subjects])].slice(0, 40),
+          dewey: a.dewey ?? b.dewey,
+        };
   let best = await attempt(fromIsbndb);
-  if (!best || !best.coverUrl || best.authors.length === 0) {
+  const thin = (m: Metadata | null) => !m || !m.coverUrl || m.authors.length === 0 || (m.subjects.length < 3 && !m.dewey);
+  if (thin(best)) {
     const ol = await attempt(fromOpenLibrary);
-    if (!best) best = ol;
-    else if (ol) best = { ...best, coverUrl: best.coverUrl ?? ol.coverUrl, authors: best.authors.length ? best.authors : ol.authors };
+    best = best ? merge(best, ol) : ol;
   }
-  if (!best || !best.coverUrl) {
+  if (thin(best)) {
     const g = await attempt(fromGoogle);
-    if (!best) best = g;
-    else if (g) best = { ...best, coverUrl: best.coverUrl ?? g.coverUrl, description: best.description ?? g.description };
+    best = best ? merge(best, g) : g;
   }
   if (!best && errors.length) throw new Error(errors.join(" | "));
   return best;

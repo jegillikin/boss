@@ -49,7 +49,7 @@ export function App() {
   return (
     <StaffCtx.Provider value={staff}>
       <header className="top">
-        <span className="brand">BOSS</span>
+        <span className="brand"><img src="/icon.svg" alt="" className="logo" />BOSS <span className="version">v{__BOSS_VERSION__}</span></span>
         <nav>
           {can(staff, "inventory") && <NavLink to="/intake">Intake</NavLink>}
           <NavLink to="/items">Items</NavLink>
@@ -104,7 +104,8 @@ function Login({ onDone }: { onDone: () => void }) {
   };
   return (
     <form className="card narrow" onSubmit={submit}>
-      <h1>BOSS</h1>
+      <img src="/icon.svg" alt="" className="login-logo" />
+      <h1>BOSS <span className="version">v{__BOSS_VERSION__}</span></h1>
       <p className="muted">Jason's Books &amp; Coffee</p>
       <label>
         Email

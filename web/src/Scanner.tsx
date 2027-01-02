@@ -18,14 +18,20 @@ async function makeDetector(): Promise<Detector> {
   return new BarcodeDetector({ formats: FORMATS as never }) as unknown as Detector;
 }
 
+/** A code seen again within this long of last being in view is a double scan. */
+export const CAMERA_REPEAT_MS = 10_000;
+
 /**
- * Camera barcode scanner. Calls onCode once per barcode; the same code is
- * ignored for 2.5 seconds so a book held in view isn't added twice.
+ * Camera barcode scanner. Calls onCode once per barcode. A code is ignored
+ * while it stays in view and for 10 seconds after it was last seen, so a book
+ * held or passed under the camera twice is added once. For more copies of
+ * the same title, use the Qty box.
  */
 export function CameraScanner({ onCode, onClose }: { onCode: (code: string) => void; onClose: () => void }) {
   const video = useRef<HTMLVideoElement>(null);
   const [error, setError] = useState<string | null>(null);
-  const last = useRef<{ code: string; at: number }>({ code: "", at: 0 });
+  const seen = useRef(new Map<string, number>());
+  const [skipped, setSkipped] = useState<string | null>(null);
   const cb = useRef(onCode);
   cb.current = onCode;
 
@@ -47,13 +53,19 @@ export function CameraScanner({ onCode, onClose }: { onCode: (code: string) => v
           if (video.current.readyState >= 2) {
             try {
               const found = await detector.detect(video.current);
-              const f = found[0];
               const now = performance.now();
-              if (f && (f.rawValue !== last.current.code || now - last.current.at > 2500)) {
-                last.current = { code: f.rawValue, at: now };
+              for (const f of found) {
+                const prev = seen.current.get(f.rawValue);
+                seen.current.set(f.rawValue, now); // still in view: keep extending the window
+                if (prev !== undefined && now - prev < CAMERA_REPEAT_MS) {
+                  if (now - prev > 1500) setSkipped(f.rawValue); // came back after leaving view
+                  continue;
+                }
+                setSkipped(null);
                 navigator.vibrate?.(60);
                 cb.current(f.rawValue);
               }
+              for (const [code, at] of seen.current) if (now - at > CAMERA_REPEAT_MS) seen.current.delete(code);
             } catch {
               /* a frame failed; try the next */
             }
@@ -74,6 +86,7 @@ export function CameraScanner({ onCode, onClose }: { onCode: (code: string) => v
   return (
     <div className="camera">
       {error ? <p className="error">{error}</p> : <video ref={video} playsInline muted />}
+      {skipped && <p className="muted small">Skipped a repeat scan of {skipped}. For more copies of one title, set Qty before scanning.</p>}
       <button type="button" onClick={onClose}>
         Close camera
       </button>

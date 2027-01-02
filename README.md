@@ -33,6 +33,10 @@ To update after pulling new code: `cloudron update --app boss.jasonsbooksandcoff
 - **Books BOSS can't find:** a row says "Not found: add a title" and shows fields to type it in. An ISBN with a wrong check digit offers "Add it anyway".
 - **Gift items** (including crafters' wares, consigned or not): **Add item by hand → Gift**. They get G SKUs and are stocked like books.
 - **Café items:** **Items → Café menu → Add café item**. They get C SKUs and are menu entries, not stock: no condition, location, quantity, consignor or labels.
+- **Batches** have a name (BOSS suggests one) and record who started, committed or cancelled them. **Cancel this batch** discards its drafts; anything already committed from it stays in stock.
+- **Camera scans:** a barcode is read once while it's in view and for 10 seconds after. For several copies of one title, set **Qty** before scanning.
+- **Genres:** BOSS files each book into one of the 40 genre clusters from its Library of Congress subjects, BISAC codes and Dewey number. When the evidence is thin or split it shows **Check genre**. Pick a genre on the row or the item page to override; choose **Automatic** to hand it back. The batch page totals books by genre and can sort by genre, and **Items** filters by genre or **Genre to check**. Labels can include **Genre** or **Genre code**.
+- **History:** every item page lists when it was added, put in stock, changed (price, quantity, location, condition, consignor, genre), and removed. **Remove from inventory** takes copies out for a reason (returned to consignor, damaged, lost, donated, pulled, count correction, other); **Put back in stock** reverses it. Sales and returns join the history in Release 2.
 - **Replacement label:** open the item and use **Replacement label** to download a one-label CSV for DYMO Connect.
 - **Install as an app:** open BOSS in Safari and choose Share → Add to Home Screen (iPhone, iPad), or Install in Chrome (Android, Mac).
 

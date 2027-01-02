@@ -1,6 +1,6 @@
 {
   "name": "boss",
-  "version": "0.0.1",
+  "version": "0.2.0",
   "private": true,
   "description": "BOSS (Bookstore Operations and Sales System) for Jason's Books & Coffee: Phase 0 test kit",
   "type": "module",

@@ -4,7 +4,7 @@
   "author": "Jason's Books & Coffee",
   "description": "Bookstore Operations and Sales System: inventory intake, pricing, consignment and labels.",
   "tagline": "Bookstore Operations and Sales System",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "manifestVersion": 2,
   "healthCheckPath": "/api/health",
   "httpPort": 8000,

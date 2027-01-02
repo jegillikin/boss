@@ -7,6 +7,7 @@
 import { formatFromBinding } from "../pricing/formula.ts";
 import type { BookFormat, Offer, StoreCondition } from "../pricing/types.ts";
 import type { Db } from "./db.ts";
+import { applyGenre } from "./history.ts";
 import type { Metadata } from "./services/metadata.ts";
 import { loadPricingSettings, suggest, type PriceSources } from "./services/pricing.ts";
 
@@ -75,9 +76,10 @@ export class IntakeWorker {
              authors = CASE WHEN authors = '{}' THEN $4 ELSE authors END, publisher = coalesce(publisher, $5),
              pub_year = coalesce(pub_year, $6), binding = coalesce(binding, $7), format = coalesce(format, $8),
              pages = coalesce(pages, $9), list_price = coalesce(list_price, $10), cover_path = coalesce(cover_path, $11),
-             description = coalesce(description, $12), metadata_source = $13, metadata_fetched_at = now()
+             description = coalesce(description, $12), metadata_source = $13, metadata_fetched_at = now(),
+             subjects = CASE WHEN subjects = '{}' THEN $14 ELSE subjects END, dewey = coalesce(dewey, $15)
            WHERE id = $1`,
-          [w.id, m.title, m.subtitle, m.authors, m.publisher, m.pubYear, m.binding, formatFromBinding(m.binding), m.pages, m.listPriceCents, m.coverUrl, m.description, m.source],
+          [w.id, m.title, m.subtitle, m.authors, m.publisher, m.pubYear, m.binding, formatFromBinding(m.binding), m.pages, m.listPriceCents, m.coverUrl, m.description, m.source, m.subjects ?? [], m.dewey ?? null],
         );
       }
     } catch (e) {
@@ -86,6 +88,8 @@ export class IntakeWorker {
     }
     await db.query("UPDATE work SET metadata_status = $2 WHERE id = $1", [w.id, status]);
     await db.query("UPDATE item SET metadata_status = $2, updated_at = now() WHERE work_id = $1 AND metadata_status = 'pending'", [w.id, status]);
+    // Route every copy of this title to a genre (hand-set genres are kept).
+    await applyGenre(db, { workId: w.id });
     return true;
   }
 

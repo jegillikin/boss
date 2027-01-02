@@ -1,3 +1,4 @@
+import { applyGenre, logEvent, REMOVAL_REASONS, type RemovalReason } from "../history.ts";
 import { randomBytes } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
@@ -6,7 +7,7 @@ import type { FastifyInstance } from "fastify";
 import { parseIsbn } from "../../lib/isbn.ts";
 import { STORE_CONDITIONS } from "../../pricing/types.ts";
 import { HttpProblem, requireStaff } from "../auth.ts";
-import type { Db } from "../db.ts";
+import type { Db, Queryable } from "../db.ts";
 import { body, bool, idParam, int, oneOf, str } from "../http.ts";
 import { checkLocation, getItems, nextSku } from "../items.ts";
 import { repriceFromLastQuote } from "../jobs.ts";
@@ -41,6 +42,9 @@ export function itemRoutes(app: FastifyInstance, db: Db, photoDir: string) {
     // Inventory by default; ?view=cafe lists the café menu (sold by SKU, not stocked).
     where.push(qs.view === "cafe" ? "NOT pt.tracks_inventory" : "pt.tracks_inventory");
     if (qs.consignor_id) add("i.consignor_id = ?", Number(qs.consignor_id));
+    if (qs.category_id === "none") where.push("i.category_id IS NULL AND pt.is_book");
+    else if (qs.category_id) add("i.category_id = ?", Number(qs.category_id));
+    if (qs.genre_review === "1") where.push("i.category_review");
     if (qs.location_id === "none") where.push("i.location_id IS NULL");
     else if (qs.location_id) add("i.location_id = ?", Number(qs.location_id));
     const q = (qs.q ?? "").trim();
@@ -74,7 +78,12 @@ export function itemRoutes(app: FastifyInstance, db: Db, photoDir: string) {
       [id],
     );
     const photos = await db.query("SELECT id, path, is_cover FROM item_photo WHERE item_id = $1 ORDER BY id", [id]);
-    return { item, quotes: quotes.rows, photos: photos.rows };
+    const events = await db.query(
+      `SELECT e.id, e.at, e.kind, e.reason, e.quantity, e.detail, e.note, s.name AS staff_name
+       FROM item_event e LEFT JOIN staff_user s ON s.id = e.staff_id WHERE e.item_id = $1 ORDER BY e.at DESC, e.id DESC`,
+      [id],
+    );
+    return { item, quotes: quotes.rows, photos: photos.rows, events: events.rows };
   });
 
   /**
@@ -92,6 +101,7 @@ export function itemRoutes(app: FastifyInstance, db: Db, photoDir: string) {
     const before = cur.rows[0];
     if (!before) throw new HttpProblem(404, "Item not found.");
     if (before.status === "sold") throw new HttpProblem(409, "Sold items can't be edited.");
+    const snapBefore = await snapshot(db, id);
 
     const fields: Record<string, unknown> = {
       condition: oneOf(b, "condition", STORE_CONDITIONS),
@@ -101,7 +111,7 @@ export function itemRoutes(app: FastifyInstance, db: Db, photoDir: string) {
       first_edition: bool(b, "first_edition"),
       rare: bool(b, "rare"),
       cost: cents(b, "cost"),
-      quantity: int(b, "quantity", { min: 0, max: 9999 }),
+      quantity: int(b, "quantity", { min: 1, max: 9999 }),
       location_id: int(b, "location_id", { min: 1 }),
       taxable_override: b.taxable_override === null ? null : bool(b, "taxable_override"),
       product_type_id: int(b, "product_type_id", { min: 1 }),
@@ -109,6 +119,19 @@ export function itemRoutes(app: FastifyInstance, db: Db, photoDir: string) {
       consignor_split_pct: int(b, "consignor_split_pct", { min: 0, max: 100 }),
       name: str(b, "name", { max: 300 }),
     };
+    // Genre: a category id sets it by hand; null hands it back to automatic routing.
+    let regenre = false;
+    if ("category_id" in b) {
+      const cid = int(b, "category_id", { min: 1 });
+      if (cid === null) {
+        Object.assign(fields, { category_id: null, category_source: null, category_review: false, category_basis: null });
+        regenre = true;
+      } else if (cid !== undefined) {
+        const ok = await db.query("SELECT 1 FROM category WHERE id = $1 AND active", [cid]);
+        if (!ok.rows[0]) throw new HttpProblem(400, "Unknown genre.");
+        Object.assign(fields, { category_id: cid, category_source: "manual", category_review: false, category_basis: "Set by hand" });
+      }
+    }
     if ("price" in b) {
       const p = cents(b, "price");
       if (p === null) {
@@ -169,6 +192,16 @@ export function itemRoutes(app: FastifyInstance, db: Db, photoDir: string) {
     // Condition or format change: re-suggest from the saved offers, no new lookup.
     const formatChanged = body(b.work).format !== undefined;
     if ((fields.condition !== undefined && fields.condition !== before.condition) || formatChanged) await repriceFromLastQuote(db, id);
+    if (regenre || body(b.work).title !== undefined) await applyGenre(db, { itemId: id });
+    // History: changes to a stocked item (drafts are still being reviewed).
+    if (before.status !== "draft") {
+      const after = await snapshot(db, id);
+      for (const [kind, key] of [["price", "price"], ["location", "location"], ["quantity", "quantity"], ["consignor", "consignor"], ["category", "category"], ["condition", "condition"]] as const) {
+        if (snapBefore[key] !== after[key]) {
+          await logEvent(db, id, kind, { detail: { from: snapBefore[key], to: after[key] }, staffId: req.staff!.id, quantity: kind === "quantity" ? Number(after.quantity) - Number(snapBefore.quantity) : null });
+        }
+      }
+    }
     const [item] = await getItems(db, "i.id = $1", [id]);
     return { item };
   });
@@ -233,6 +266,13 @@ export function itemRoutes(app: FastifyInstance, db: Db, photoDir: string) {
       );
       return rows[0]!.id;
     });
+    const st = (await db.query<{ status: string; quantity: number }>("SELECT status, quantity FROM item WHERE id = $1", [id])).rows[0]!;
+    await logEvent(db, id, "added", { quantity: st.quantity, staffId: req.staff!.id, note: "Added by hand" });
+    if (st.status === "in_stock") {
+      await db.query("UPDATE item SET stocked_at = now() WHERE id = $1", [id]);
+      await logEvent(db, id, "stocked", { quantity: st.quantity, staffId: req.staff!.id });
+    }
+    await applyGenre(db, { itemId: id });
     const [item] = await getItems(db, "i.id = $1", [id]);
     return { item };
   });
@@ -274,10 +314,75 @@ export function itemRoutes(app: FastifyInstance, db: Db, photoDir: string) {
     const [item] = await getItems(db, "i.id = $1", [id]);
     return { item };
   });
+
+  /** Genres for pickers and filters. */
+  app.get("/api/categories", inv, async () => {
+    const { rows } = await db.query("SELECT id, num, code, name, grp, includes FROM category WHERE active ORDER BY num");
+    return { categories: rows };
+  });
+
+  /**
+   * Take copies out of inventory for a reason other than a sale. At zero
+   * copies the item is Removed; its record and history stay.
+   */
+  app.post("/api/items/:id/remove", inv, async (req) => {
+    const id = idParam(req.params);
+    const b = body(req.body);
+    const reason = oneOf(b, "reason", Object.keys(REMOVAL_REASONS) as RemovalReason[]);
+    if (!reason) throw new HttpProblem(400, "Choose a reason.");
+    const note = str(b, "note", { max: 500 }) ?? null;
+    const cur = (await db.query<{ status: string; quantity: number; tracks: boolean }>(
+      "SELECT i.status, i.quantity, pt.tracks_inventory AS tracks FROM item i JOIN product_type pt ON pt.id = i.product_type_id WHERE i.id = $1", [id],
+    )).rows[0];
+    if (!cur) throw new HttpProblem(404, "Item not found.");
+    if (!cur.tracks) throw new HttpProblem(400, "Café items aren't inventory.");
+    if (!["in_stock", "held"].includes(cur.status)) throw new HttpProblem(409, "Only items in stock can be removed.");
+    const qty = int(b, "quantity", { min: 1, max: cur.quantity }) ?? cur.quantity;
+    await db.tx(async (q) => {
+      const left = cur.quantity - qty;
+      await q.query(
+        `UPDATE item SET quantity = CASE WHEN $2 = 0 THEN quantity ELSE $2 END,
+           status = CASE WHEN $2 = 0 THEN 'removed' ELSE status END,
+           removed_at = CASE WHEN $2 = 0 THEN now() ELSE removed_at END, updated_at = now() WHERE id = $1`,
+        [id, left],
+      );
+      await logEvent(q, id, "removed", { reason, quantity: qty, staffId: req.staff!.id, note, detail: { left } });
+    });
+    const [item] = await getItems(db, "i.id = $1", [id]);
+    return { item };
+  });
+
+  /** Put a removed item back in stock (for example, a consignor brings a book back). */
+  app.post("/api/items/:id/restock", inv, async (req) => {
+    const id = idParam(req.params);
+    const b = body(req.body);
+    const qty = int(b, "quantity", { min: 1, max: 9999 }) ?? 1;
+    const note = str(b, "note", { max: 500 }) ?? null;
+    const cur = (await db.query<{ status: string }>("SELECT status FROM item WHERE id = $1", [id])).rows[0];
+    if (!cur) throw new HttpProblem(404, "Item not found.");
+    if (cur.status !== "removed") throw new HttpProblem(409, "Only removed items can be put back in stock.");
+    await db.tx(async (q) => {
+      await q.query("UPDATE item SET status = 'in_stock', quantity = $2, removed_at = NULL, updated_at = now() WHERE id = $1", [id, qty]);
+      await logEvent(q, id, "restocked", { quantity: qty, staffId: req.staff!.id, note });
+    });
+    const [item] = await getItems(db, "i.id = $1", [id]);
+    return { item };
+  });
 }
 
 async function tracksInventory(db: Db, productTypeId: number): Promise<boolean> {
   const { rows } = await db.query<{ tracks_inventory: boolean }>("SELECT tracks_inventory FROM product_type WHERE id = $1", [productTypeId]);
   if (!rows[0]) throw new HttpProblem(400, "Unknown product type.");
   return rows[0].tracks_inventory;
+}
+
+/** The fields whose changes appear in an item's history, as people read them. */
+async function snapshot(db: Queryable, id: number): Promise<Record<string, string | number | null>> {
+  const { rows } = await db.query<Record<string, string | number | null>>(
+    `SELECT i.price, i.quantity, i.condition, loc.name AS location, c.name AS consignor, cat.name AS category
+     FROM item i LEFT JOIN location loc ON loc.id = i.location_id LEFT JOIN consignor c ON c.id = i.consignor_id
+     LEFT JOIN category cat ON cat.id = i.category_id WHERE i.id = $1`,
+    [id],
+  );
+  return rows[0] ?? {};
 }

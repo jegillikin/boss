@@ -20,14 +20,15 @@ let offerCalls = 0;
 const cheapOffers: Offer[] = Array.from({ length: 20 }, () => ({ source: "amazon", priceCents: 50, shippingCents: 399, condition: "good" }));
 const scarceOffers: Offer[] = Array.from({ length: 6 }, () => ({ source: "amazon", priceCents: 2000, shippingCents: 399, condition: "good" }));
 
-const meta = (title: string, binding: string): Metadata => ({
+const meta = (title: string, binding: string, subjects: string[] = [], dewey: string | null = null): Metadata => ({
   source: "isbndb", title, subtitle: null, authors: ["A. Writer"], publisher: "Pub", pubYear: 2001,
   binding, pages: 200, listPriceCents: 2500, coverUrl: null, description: null,
+  subjects, dewey,
 });
 
 const METADATA: Record<string, Metadata> = {
-  "9780140449136": meta("The Odyssey", "Paperback"),
-  "9781943548507": meta("A Scarce Hardcover", "Hardcover"),
+  "9780140449136": meta("The Odyssey", "Paperback", ["Epic poetry, Greek", "Odysseus (Greek mythology) -- Poetry"], "883.01"),
+  "9781943548507": meta("A Scarce Hardcover", "Hardcover", ["Religion and science"], null),
 };
 
 async function call(method: "GET" | "POST" | "PATCH" | "DELETE", url: string, payload?: unknown, c = cookie) {
@@ -270,4 +271,85 @@ test("a replacement label: one copy of one item", async () => {
   const r = await call("GET", `/api/labels.csv?ids=${odyssey.id}&copies=1&fields=SKU,Price`);
   assert.deepEqual(r.body.trim().split("\r\n"), ["SKU,Price", "B000001,$3.00"]);
   assert.match(String(r.res.headers["content-disposition"]), /boss-label-B000001\.csv/);
+});
+
+test("genres: routed at intake, flagged when unsure, overridden by hand", async () => {
+  const items = (await call("GET", `/api/batches/${batchId}`)).json.items as Array<Record<string, unknown>>;
+  const odyssey = items.find((i) => i.sku === "B000001")!;
+  const scarce = items.find((i) => i.sku === "B000002")!;
+  assert.equal(odyssey.category_code, "LIT-POETRY");
+  assert.equal(odyssey.category_review, false);
+  assert.equal(scarce.category_review, true, "religion-and-science is ambiguous");
+  assert.ok(String(scarce.category_basis).includes("close to"));
+
+  const cats = (await call("GET", "/api/categories")).json.categories;
+  assert.equal(cats.length, 40);
+  const sci = cats.find((c: { code: string }) => c.code === "SCI-GEN");
+  const flagged = (await call("GET", "/api/items?genre_review=1")).json.items;
+  assert.ok(flagged.some((i: { sku: string }) => i.sku === "B000002"));
+
+  const r = await call("PATCH", `/api/items/${scarce.id}`, { category_id: sci.id });
+  assert.equal(r.json.item.category_code, "SCI-GEN");
+  assert.equal(r.json.item.category_source, "manual");
+  assert.equal(r.json.item.category_review, false);
+  assert.ok((await call("GET", `/api/items?category_id=${sci.id}`)).json.items.some((i: { sku: string }) => i.sku === "B000002"));
+
+  const labels = await call("GET", `/api/labels.csv?ids=${scarce.id}&copies=1&fields=SKU,Genre code`);
+  assert.deepEqual(labels.body.trim().split("\r\n"), ["SKU,Genre code", "B000002,SCI-GEN"]);
+});
+
+test("item history: added, stocked, changes, removal and restock", async () => {
+  const [odyssey] = (await call("GET", "/api/items?q=B000001")).json.items;
+  assert.ok(odyssey.stocked_at, "committed items have a stocked date");
+  await call("PATCH", `/api/items/${odyssey.id}`, { price: 450 });
+  await call("PATCH", `/api/items/${odyssey.id}`, { quantity: 3 });
+
+  assert.equal((await call("POST", `/api/items/${odyssey.id}/remove`, { quantity: 1 })).status, 400, "a reason is required");
+  let r = await call("POST", `/api/items/${odyssey.id}/remove`, { reason: "damaged", quantity: 1, note: "Water stain" });
+  assert.equal(r.json.item.quantity, 2);
+  assert.equal(r.json.item.status, "in_stock");
+  r = await call("POST", `/api/items/${odyssey.id}/remove`, { reason: "consignment_returned" });
+  assert.equal(r.json.item.status, "removed");
+  assert.ok(r.json.item.removed_at);
+  assert.equal((await call("POST", `/api/items/${odyssey.id}/remove`, { reason: "lost" })).status, 409);
+
+  r = await call("POST", `/api/items/${odyssey.id}/restock`, { quantity: 1 });
+  assert.equal(r.json.item.status, "in_stock");
+  assert.equal(r.json.item.removed_at, null);
+
+  const { events } = (await call("GET", `/api/items/${odyssey.id}`)).json;
+  const kinds = events.map((e: { kind: string }) => e.kind).reverse();
+  assert.deepEqual(kinds, ["added", "stocked", "price", "quantity", "removed", "removed", "restocked"]);
+  const price = events.find((e: { kind: string }) => e.kind === "price");
+  assert.deepEqual(price.detail, { from: 300, to: 450 });
+  const damaged = events.find((e: { reason: string }) => e.reason === "damaged");
+  assert.equal(damaged.note, "Water stain");
+  assert.equal(damaged.staff_name.length > 0, true);
+});
+
+test("batches: named by default, record who committed, and can be cancelled", async () => {
+  const unnamed = (await call("POST", "/api/batches", {})).json.id;
+  let b = (await call("GET", `/api/batches/${unnamed}`)).json.batch;
+  assert.match(b.name, new RegExp(`^Batch ${unnamed} · `));
+  assert.equal((await call("PATCH", `/api/batches/${unnamed}`, { name: "" })).status, 400);
+
+  await call("POST", `/api/batches/${unnamed}/scan`, { code: "9780140449136" });
+  await call("POST", `/api/batches/${unnamed}/scan`, { code: "9780140449136", quantity: 2 });
+  await worker.whenIdle();
+  const c = await call("POST", `/api/batches/${unnamed}/cancel`, {});
+  assert.equal(c.json.draftsDiscarded, 2);
+  b = (await call("GET", `/api/batches/${unnamed}`)).json.batch;
+  assert.equal(b.status, "cancelled");
+  assert.equal(b.cancelled_by_name.length > 0, true);
+  assert.equal(b.item_count, 0);
+  assert.equal((await call("POST", `/api/batches/${unnamed}/scan`, { code: "9780140449136" })).status, 409);
+  assert.ok(!(await call("GET", "/api/batches?status=open")).json.batches.some((x: { id: number }) => x.id === unnamed));
+
+  const first = (await call("GET", `/api/batches/${batchId}`)).json.batch;
+  assert.equal(first.committed_by_name.length > 0, true);
+});
+
+test("health reports the version", async () => {
+  const r = await call("GET", "/api/health", undefined, "");
+  assert.equal(r.json.version, "0.2.0");
 });

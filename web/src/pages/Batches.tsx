@@ -7,10 +7,11 @@ export function BatchesPage() {
   const [showAll, setShowAll] = useState(false);
   const { data, error } = useData<{ batches: Batch[] }>(showAll ? "/api/batches" : "/api/batches?status=open");
   const nav = useNavigate();
-  const [name, setName] = useState("");
+  const suggested = `${new Date().toLocaleDateString("en-US", { month: "short", day: "numeric" })} intake`;
+  const [name, setName] = useState(suggested);
 
   const start = async () => {
-    const { id } = await post<{ id: number }>("/api/batches", { name: name || null });
+    const { id } = await post<{ id: number }>("/api/batches", { name: name.trim() || suggested });
     nav(`/intake/${id}`);
   };
 
@@ -23,7 +24,10 @@ export function BatchesPage() {
         </Link>
       </div>
       <div className="card row">
-        <input placeholder="Batch name (optional), e.g. Estate sale boxes 1–3" value={name} onChange={(e) => setName(e.target.value)} />
+        <label className="grow">
+          Batch name
+          <input placeholder="e.g. Estate sale boxes 1–3" value={name} onChange={(e) => setName(e.target.value)} onFocus={(e) => e.target.select()} />
+        </label>
         <button className="primary" onClick={start}>
           Start a batch
         </button>
@@ -32,7 +36,7 @@ export function BatchesPage() {
       <div className="row between">
         <h2>{showAll ? "All batches" : "Open batches"}</h2>
         <button className="link" onClick={() => setShowAll(!showAll)}>
-          {showAll ? "Show open only" : "Show committed too"}
+          {showAll ? "Show open only" : "Show committed and cancelled too"}
         </button>
       </div>
       <table>
@@ -58,7 +62,15 @@ export function BatchesPage() {
               <td className="num">{b.item_count}</td>
               <td className="num">{b.draft_count}</td>
               <td className="num">{money(b.draft_value)}</td>
-              <td>{b.status === "committed" ? "Committed" : b.pending_count ? `Looking up ${b.pending_count}` : "Open"}</td>
+              <td>
+                {b.status === "committed"
+                  ? `Committed${b.committed_by_name ? ` by ${b.committed_by_name}` : ""}`
+                  : b.status === "cancelled"
+                    ? `Cancelled${b.cancelled_by_name ? ` by ${b.cancelled_by_name}` : ""}`
+                    : b.pending_count
+                      ? `Looking up ${b.pending_count}`
+                      : "Open"}
+              </td>
             </tr>
           ))}
           {data && !data.batches.length && (

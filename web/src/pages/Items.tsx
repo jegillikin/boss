@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { conditionLabel, money, type Consignor, type Item, type Location } from "../api.ts";
 import { useData } from "../hooks.ts";
+import { GenreFlag, useCategories } from "../genre.tsx";
 import { LabelExport } from "./Batch.tsx";
 
 export function ItemsPage() {
@@ -11,6 +12,9 @@ export function ItemsPage() {
   const status = params.get("status") ?? "";
   const locationId = params.get("location_id") ?? "";
   const consignorId = params.get("consignor_id") ?? "";
+  const categoryId = params.get("category_id") ?? "";
+  const genreReview = params.get("genre_review") ?? "";
+  const categories = useCategories();
   const locations = useData<{ locations: Location[] }>("/api/locations").data?.locations ?? [];
   const consignors = useData<{ consignors: Consignor[] }>("/api/consignors").data?.consignors ?? [];
   const [selected, setSelected] = useState<number[]>([]);
@@ -103,6 +107,24 @@ export function ItemsPage() {
                 ))}
               </select>
             )}
+            <select value={categoryId} onChange={(e) => setFilter("category_id", e.target.value)} aria-label="Genre">
+              <option value="">Any genre</option>
+              {[...new Set(categories.map((c) => c.grp))].map((g) => (
+                <optgroup key={g} label={g}>
+                  {categories
+                    .filter((c) => c.grp === g)
+                    .map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
+                </optgroup>
+              ))}
+              <option value="none">Books with no genre</option>
+            </select>
+            <label className="check small">
+              <input type="checkbox" checked={genreReview === "1"} onChange={(e) => setFilter("genre_review", e.target.checked ? "1" : "")} /> Genre to check
+            </label>
           </div>
         )}
       </form>
@@ -161,9 +183,10 @@ export function ItemsPage() {
                 <Link to={`/items/${it.id}`} className="plain">
                   {it.display_title}
                 </Link>
-                {!cafe && [it.authors?.join(", "), it.format, it.pub_year].some(Boolean) && (
-                  <div className="muted small">{[it.authors?.join(", "), it.format, it.pub_year].filter(Boolean).join(" · ")}</div>
+                {!cafe && [it.authors?.join(", "), it.format, it.pub_year, it.category_name].some(Boolean) && (
+                  <div className="muted small">{[it.authors?.join(", "), it.format, it.pub_year, it.category_name].filter(Boolean).join(" · ")}</div>
                 )}
+                {!cafe && <GenreFlag item={it} />}
               </td>
               <td className="c-type">
                 {it.product_type}

@@ -17,6 +17,8 @@ import {
 } from "../api.ts";
 import { useData } from "../hooks.ts";
 import { CameraScanner } from "../Scanner.tsx";
+import { GenreFlag, GenreSelect, useCategories } from "../genre.tsx";
+import type { Category } from "../api.ts";
 
 interface BatchData {
   batch: Batch;
@@ -49,7 +51,10 @@ export function BatchPage() {
   const { data, error, reload, setData } = useData<BatchData>(`/api/batches/${id}`);
   const consignors = useData<{ consignors: Consignor[] }>("/api/consignors").data?.consignors.filter((c) => c.active) ?? [];
   const locations = useData<{ locations: Location[] }>("/api/locations").data?.locations.filter((l) => l.active) ?? [];
-  const committed = data?.batch.status === "committed";
+  const categories = useCategories();
+  const committed = data?.batch.status === "committed" || data?.batch.status === "cancelled";
+  const [sort, setSort] = useState<"scan" | "genre">("scan");
+  const [renaming, setRenaming] = useState(false);
 
   // Refresh while lookups are running.
   useEffect(() => {
@@ -65,7 +70,27 @@ export function BatchPage() {
 
   if (error) return <p className="error">{error}</p>;
   if (!data) return <p className="muted">Loading…</p>;
-  const { batch, items } = data;
+  const { batch } = data;
+  const items =
+    sort === "genre"
+      ? [...data.items].sort(
+          (a, b) =>
+            Number(b.category_review) - Number(a.category_review) ||
+            (a.category_name ?? "~").localeCompare(b.category_name ?? "~") ||
+            a.display_title.localeCompare(b.display_title),
+        )
+      : data.items;
+  const when = (t: string | null) => (t ? new Date(t).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : "");
+
+  const cancel = async () => {
+    const drafts = batch.draft_count;
+    const msg = drafts
+      ? `Cancel "${batch.name}"? Its ${drafts} draft${drafts === 1 ? "" : "s"} will be discarded. This can't be undone.`
+      : `Cancel "${batch.name}"? It has no drafts.`;
+    if (!confirm(msg)) return;
+    await post(`/api/batches/${id}/cancel`);
+    reload();
+  };
 
   return (
     <>
@@ -73,14 +98,34 @@ export function BatchPage() {
         <Link to="/intake">← Intake</Link>
       </p>
       <div className="row between">
-        <h1>{batch.name || `Batch ${batch.id}`}</h1>
+        {renaming ? (
+          <RenameBatch batch={batch} onDone={() => (setRenaming(false), reload())} />
+        ) : (
+          <h1>
+            {batch.name}{" "}
+            {!committed && (
+              <button className="link small" onClick={() => setRenaming(true)}>
+                Rename
+              </button>
+            )}
+          </h1>
+        )}
         <span className="muted">
           {batch.item_count} items{batch.copy_count !== batch.item_count ? ` (${batch.copy_count} copies)` : ""} · {money(batch.draft_value)} in drafts
           {batch.pending_count ? ` · looking up ${batch.pending_count}…` : ""}
         </span>
       </div>
+      <p className="muted small batch-who">
+        Started by {batch.created_by_name}, {when(batch.started_at)}
+        {batch.committed_at && ` · Committed by ${batch.committed_by_name ?? "—"}, ${when(batch.committed_at)}`}
+        {batch.cancelled_at &&
+          ` · Cancelled by ${batch.cancelled_by_name ?? "—"}, ${when(batch.cancelled_at)} (${batch.cancelled_drafts ?? 0} draft${batch.cancelled_drafts === 1 ? "" : "s"} discarded)`}
+      </p>
+      {batch.status === "cancelled" && <p className="card">This batch was cancelled. Anything committed from it before then is still in stock.</p>}
 
       {!committed && <ScanBar batchId={id} consignors={consignors} locations={locations} onAdded={reload} />}
+
+      {data.items.length > 0 && <GenreSummary items={data.items} sort={sort} onSort={setSort} />}
 
       <table className="batch">
         <thead>
@@ -97,12 +142,12 @@ export function BatchPage() {
         </thead>
         <tbody>
           {items.map((it) => (
-            <ItemRow key={it.id} item={it} editable={!committed && it.status === "draft"} onChange={replaceItem} onDeleted={reload} />
+            <ItemRow key={it.id} item={it} categories={categories} editable={!committed && it.status === "draft"} onChange={replaceItem} onDeleted={reload} />
           ))}
           {!items.length && (
             <tr>
               <td colSpan={8} className="muted">
-                Scan a barcode to add the first book.
+                {committed ? "No items." : "Scan a barcode to add the first book."}
               </td>
             </tr>
           )}
@@ -111,9 +156,75 @@ export function BatchPage() {
 
       <div className="row wrap">
         <LabelExport batchId={id} />
-        {!committed && <CommitPanel batchId={id} items={items} pending={batch.pending_count} onDone={reload} />}
+        {!committed && <CommitPanel batchId={id} items={data.items} pending={batch.pending_count} onDone={reload} />}
       </div>
+      {!committed && (
+        <p>
+          <button className="link danger" onClick={cancel}>
+            Cancel this batch
+          </button>
+        </p>
+      )}
     </>
+  );
+}
+
+function RenameBatch({ batch, onDone }: { batch: Batch; onDone: () => void }) {
+  const [name, setName] = useState(batch.name ?? "");
+  const [err, setErr] = useState<string | null>(null);
+  const save = async (e: FormEvent) => {
+    e.preventDefault();
+    try {
+      await patch(`/api/batches/${batch.id}`, { name: name.trim() });
+      onDone();
+    } catch (x) {
+      setErr((x as Error).message);
+    }
+  };
+  return (
+    <form className="row" onSubmit={save}>
+      <input value={name} onChange={(e) => setName(e.target.value)} aria-label="Batch name" autoFocus />
+      <button className="primary" disabled={!name.trim()}>
+        Save
+      </button>
+      <button type="button" className="link" onClick={onDone}>
+        Cancel
+      </button>
+      {err && <span className="error small">{err}</span>}
+    </form>
+  );
+}
+
+/** Where this batch's books are headed, by genre cluster, and how many need a person's eye. */
+function GenreSummary({ items, sort, onSort }: { items: Item[]; sort: "scan" | "genre"; onSort: (s: "scan" | "genre") => void }) {
+  const books = items.filter((i) => i.is_book);
+  if (!books.length) return null;
+  const counts = new Map<string, number>();
+  for (const b of books) counts.set(b.category_name ?? "No genre yet", (counts.get(b.category_name ?? "No genre yet") ?? 0) + b.quantity);
+  const review = books.filter((b) => b.category_review).length;
+  return (
+    <div className="card genre-summary">
+      <div className="row between">
+        <strong>By genre</strong>
+        <label className="small">
+          Sort{" "}
+          <select value={sort} onChange={(e) => onSort(e.target.value as "scan" | "genre")}>
+            <option value="scan">Newest scan first</option>
+            <option value="genre">By genre (checks first)</option>
+          </select>
+        </label>
+      </div>
+      <div className="chips">
+        {review > 0 && <span className="badge warn-badge">{review} to check</span>}
+        {[...counts.entries()]
+          .sort((a, b) => b[1] - a[1])
+          .map(([name, n]) => (
+            <span key={name} className="chip">
+              {name} <b>{n}</b>
+            </span>
+          ))}
+      </div>
+    </div>
   );
 }
 
@@ -264,7 +375,19 @@ function QtyInput({ item, onSave, disabled }: { item: Item; onSave: (q: number) 
   );
 }
 
-function ItemRow({ item, editable, onChange, onDeleted }: { item: Item; editable: boolean; onChange: (i: Item) => void; onDeleted: () => void }) {
+function ItemRow({
+  item,
+  categories,
+  editable,
+  onChange,
+  onDeleted,
+}: {
+  item: Item;
+  categories: Category[];
+  editable: boolean;
+  onChange: (i: Item) => void;
+  onDeleted: () => void;
+}) {
   const [err, setErr] = useState<string | null>(null);
   const [describing, setDescribing] = useState(item.name === "Untitled book");
   const photo = useRef<HTMLInputElement>(null);
@@ -308,6 +431,16 @@ function ItemRow({ item, editable, onChange, onDeleted }: { item: Item; editable
           <div className="muted small">
             {[item.authors?.join(", "), item.format, item.pub_year, item.isbn13 ?? item.isbn_raw, item.location_name].filter(Boolean).join(" · ")}
           </div>
+          {item.is_book && (
+            <div className="genre-row">
+              {looking && !item.category_id ? (
+                <span className="muted small">Finding genre…</span>
+              ) : (
+                <GenreSelect item={item} categories={categories} disabled={!editable} onSave={(c) => save({ category_id: c })} />
+              )}
+              <GenreFlag item={item} />
+            </div>
+          )}
           {err && <div className="error small">{err}</div>}
           {item.pricing_error && <div className="error small">Price lookup: {item.pricing_error.slice(0, 160)}</div>}
         </td>

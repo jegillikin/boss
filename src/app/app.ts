@@ -1,3 +1,4 @@
+import { VERSION } from "./version.ts";
 import { existsSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -40,7 +41,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
 
   app.get("/api/health", async () => {
     await opts.db.query("SELECT 1");
-    return { ok: true };
+    return { ok: true, version: VERSION };
   });
 
   authRoutes(app, opts.db, opts.firstLoginFile);

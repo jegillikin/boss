@@ -6,21 +6,25 @@ import type { Db, Queryable } from "../db.ts";
 import { body, bool, idParam, int, oneOf, str } from "../http.ts";
 import { checkLocation, getItems, nextSku, productTypeId } from "../items.ts";
 import type { IntakeWorker } from "../jobs.ts";
+import { applyGenre, logEvent } from "../history.ts";
 
 const SKU_RE = /^[BGC]\d{6}$/i;
 
 export async function batchSummary(db: Queryable, where = "true", params: unknown[] = []) {
   const { rows } = await db.query(
     `SELECT b.id, b.name, b.kind, b.status, b.started_at, b.committed_at, s.name AS created_by_name,
+            cs.name AS committed_by_name, xs.name AS cancelled_by_name, b.cancelled_at, b.cancelled_drafts,
             count(i.id)::int AS item_count,
             count(i.id) FILTER (WHERE i.metadata_status = 'pending' OR i.pricing_status = 'pending')::int AS pending_count,
             count(i.id) FILTER (WHERE i.status = 'draft')::int AS draft_count,
             coalesce(sum(i.price * i.quantity) FILTER (WHERE i.status = 'draft'), 0)::int AS draft_value,
             coalesce(sum(i.quantity), 0)::int AS copy_count
      FROM intake_batch b JOIN staff_user s ON s.id = b.created_by
+     LEFT JOIN staff_user cs ON cs.id = b.committed_by
+     LEFT JOIN staff_user xs ON xs.id = b.cancelled_by
      LEFT JOIN item i ON i.intake_batch_id = b.id
      WHERE ${where}
-     GROUP BY b.id, s.name ORDER BY b.started_at DESC`,
+     GROUP BY b.id, s.name, cs.name, xs.name ORDER BY b.started_at DESC`,
     params,
   );
   return rows;
@@ -30,6 +34,7 @@ async function openBatch(db: Queryable, id: number) {
   const { rows } = await db.query<{ id: number; status: string }>("SELECT id, status FROM intake_batch WHERE id = $1", [id]);
   if (!rows[0]) throw new HttpProblem(404, "Batch not found.");
   if (rows[0].status === "committed") throw new HttpProblem(409, "This batch is already committed.");
+  if (rows[0].status === "cancelled") throw new HttpProblem(409, "This batch was cancelled.");
   return rows[0];
 }
 
@@ -38,15 +43,24 @@ export function intakeRoutes(app: FastifyInstance, db: Db, worker: IntakeWorker)
 
   app.get("/api/batches", inv, async (req) => {
     const status = (req.query as { status?: string }).status;
-    const batches = status === "open" ? await batchSummary(db, "b.status <> 'committed'") : await batchSummary(db);
+    const batches = status === "open" ? await batchSummary(db, "b.status NOT IN ('committed', 'cancelled')") : await batchSummary(db);
     return { batches };
   });
 
   app.post("/api/batches", inv, async (req) => {
     const b = body(req.body);
     const name = str(b, "name", { max: 100 }) ?? null;
-    const { rows } = await db.query<{ id: number }>("INSERT INTO intake_batch (created_by, name) VALUES ($1, $2) RETURNING id", [req.staff!.id, name]);
-    return { id: rows[0]!.id };
+    // Every batch has a name; without one it's "Batch 12 · Jan 1".
+    const { rows } = await db.query<{ id: number }>(
+      `INSERT INTO intake_batch (created_by, name) VALUES ($1, $2) RETURNING id`,
+      [req.staff!.id, name],
+    );
+    const id = rows[0]!.id;
+    if (!name) {
+      const day = new Date().toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: process.env.TZ || "America/Detroit" });
+      await db.query("UPDATE intake_batch SET name = $2 WHERE id = $1", [id, `Batch ${id} · ${day}`]);
+    }
+    return { id };
   });
 
   app.get("/api/batches/:id", inv, async (req) => {
@@ -61,6 +75,7 @@ export function intakeRoutes(app: FastifyInstance, db: Db, worker: IntakeWorker)
     const id = idParam(req.params);
     await openBatch(db, id);
     const name = str(body(req.body), "name", { max: 100 });
+    if (name === null) throw new HttpProblem(400, "A batch needs a name.");
     if (name !== undefined) await db.query("UPDATE intake_batch SET name = $2 WHERE id = $1", [id, name]);
     return { ok: true };
   });
@@ -130,6 +145,10 @@ export function intakeRoutes(app: FastifyInstance, db: Db, worker: IntakeWorker)
       );
       return rows[0]!.id;
     });
+    const batchName = (await db.query<{ name: string }>("SELECT name FROM intake_batch WHERE id = $1", [batchId])).rows[0]?.name;
+    await logEvent(db, itemId, "added", { quantity, staffId: req.staff!.id, note: batchName ? `Intake batch: ${batchName}` : null });
+    // A title looked up before already has its subjects: route it now. Otherwise the worker does it.
+    await applyGenre(db, { itemId });
     worker.kick();
     const [item] = await getItems(db, "i.id = $1", [itemId]);
     return { item };
@@ -175,14 +194,38 @@ export function intakeRoutes(app: FastifyInstance, db: Db, worker: IntakeWorker)
       const blocked = problems.filter((p) => p.reason);
       if (blocked.length && !skip) return { committed: 0, problems: blocked };
       const blockedIds = blocked.map((p) => p.id);
-      const { rows } = await q.query<{ n: number }>(
-        `WITH c AS (UPDATE item SET status = 'in_stock', updated_at = now()
-           WHERE intake_batch_id = $1 AND status = 'draft' AND NOT (id = ANY($2::bigint[])) RETURNING 1)
-         SELECT count(*)::int AS n FROM c`,
+      const { rows } = await q.query<{ id: number; quantity: number }>(
+        `UPDATE item SET status = 'in_stock', stocked_at = now(), updated_at = now()
+         WHERE intake_batch_id = $1 AND status = 'draft' AND NOT (id = ANY($2::bigint[])) RETURNING id, quantity`,
         [id, blockedIds],
       );
-      if (!blocked.length) await q.query("UPDATE intake_batch SET status = 'committed', committed_at = now() WHERE id = $1", [id]);
-      return { committed: rows[0]?.n ?? 0, problems: blocked };
+      const name = (await q.query<{ name: string }>("SELECT name FROM intake_batch WHERE id = $1", [id])).rows[0]?.name;
+      for (const r of rows) await logEvent(q, r.id, "stocked", { quantity: r.quantity, staffId: req.staff!.id, note: name ? `Committed from ${name}` : null });
+      if (!blocked.length) {
+        await q.query("UPDATE intake_batch SET status = 'committed', committed_at = now(), committed_by = $2 WHERE id = $1", [id, req.staff!.id]);
+      }
+      return { committed: rows.length, problems: blocked };
+    });
+  });
+
+  /**
+   * Cancel a batch: its uncommitted drafts are discarded. Anything already
+   * committed from it (a partial commit) stays in stock.
+   */
+  app.post("/api/batches/:id/cancel", inv, async (req) => {
+    const id = idParam(req.params);
+    await openBatch(db, id);
+    return db.tx(async (q) => {
+      const { rows } = await q.query<{ n: number }>(
+        "WITH d AS (DELETE FROM item WHERE intake_batch_id = $1 AND status = 'draft' RETURNING 1) SELECT count(*)::int AS n FROM d",
+        [id],
+      );
+      const n = rows[0]?.n ?? 0;
+      await q.query(
+        "UPDATE intake_batch SET status = 'cancelled', cancelled_at = now(), cancelled_by = $2, cancelled_drafts = $3 WHERE id = $1",
+        [id, req.staff!.id, n],
+      );
+      return { cancelled: true, draftsDiscarded: n };
     });
   });
 }

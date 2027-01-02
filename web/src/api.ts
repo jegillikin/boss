@@ -117,15 +117,57 @@ export interface Item {
   offer_low: number | null;
   offer_high: number | null;
   updated_at: string;
+  stocked_at: string | null;
+  removed_at: string | null;
+  category_id: number | null;
+  category_code: string | null;
+  category_name: string | null;
+  category_source: "auto" | "manual" | null;
+  category_review: boolean;
+  category_basis: string | null;
 }
+
+export interface Category {
+  id: number;
+  num: number;
+  code: string;
+  name: string;
+  grp: string;
+  includes: string | null;
+}
+
+export interface ItemEvent {
+  id: number;
+  at: string;
+  kind: string;
+  reason: string | null;
+  quantity: number | null;
+  detail: { from?: unknown; to?: unknown; left?: number } | null;
+  note: string | null;
+  staff_name: string | null;
+}
+
+export const REMOVAL_REASONS: { value: string; label: string }[] = [
+  { value: "consignment_returned", label: "Returned to consignor" },
+  { value: "damaged", label: "Damaged" },
+  { value: "lost", label: "Lost or missing" },
+  { value: "donated", label: "Donated" },
+  { value: "pulled", label: "Pulled from sale" },
+  { value: "count_correction", label: "Count correction" },
+  { value: "other", label: "Other" },
+];
 
 export interface Batch {
   id: number;
   name: string | null;
-  status: "open" | "in_review" | "committed";
+  status: "open" | "in_review" | "committed" | "cancelled";
   started_at: string;
   committed_at: string | null;
   created_by_name: string;
+  committed_by_name: string | null;
+  cancelled_by_name: string | null;
+  cancelled_at: string | null;
+  cancelled_drafts: number | null;
   item_count: number;
   pending_count: number;
   draft_count: number;

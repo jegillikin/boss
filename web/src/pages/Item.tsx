@@ -1,6 +1,21 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Link, useParams } from "react-router-dom";
-import { CONDITIONS, FLAG_LABELS, money, parseMoney, patch, post, type Consignor, type Item, type Location, type ProductType } from "../api.ts";
+import {
+  CONDITIONS,
+  FLAG_LABELS,
+  REMOVAL_REASONS,
+  conditionLabel,
+  money,
+  parseMoney,
+  patch,
+  post,
+  type Consignor,
+  type Item,
+  type ItemEvent,
+  type Location,
+  type ProductType,
+} from "../api.ts";
+import { GenreFlag, GenreSelect, useCategories } from "../genre.tsx";
 import { can, useStaff } from "../App.tsx";
 import { useData } from "../hooks.ts";
 import { LabelExport } from "./Batch.tsx";
@@ -18,7 +33,10 @@ interface Quote {
 export function ItemPage() {
   const id = Number(useParams().id);
   const staff = useStaff();
-  const { data, error, setData } = useData<{ item: Item; quotes: Quote[]; photos: { id: number; path: string }[] }>(`/api/items/${id}`);
+  const { data, error, setData, reload } = useData<{ item: Item; quotes: Quote[]; photos: { id: number; path: string }[]; events: ItemEvent[] }>(
+    `/api/items/${id}`,
+  );
+  const categories = useCategories();
   const types = useData<{ productTypes: ProductType[] }>("/api/product-types").data?.productTypes ?? [];
   const consignors = useData<{ consignors: Consignor[] }>(can(staff, "inventory") ? "/api/consignors" : null).data?.consignors ?? [];
   const locations = useData<{ locations: Location[] }>("/api/locations").data?.locations ?? [];
@@ -27,7 +45,10 @@ export function ItemPage() {
   if (error) return <p className="error">{error}</p>;
   if (!data) return <p className="muted">Loading…</p>;
   const { item } = data;
-  const onSaved = (next: Item) => setData({ ...data, item: next });
+  const onSaved = (next: Item) => {
+    setData({ ...data, item: next });
+    if (next.status !== "draft") reload(); // refresh the history
+  };
 
   const upload = async (f: File) => {
     const fd = new FormData();
@@ -61,6 +82,28 @@ export function ItemPage() {
         </div>
       </div>
 
+      {item.is_book && (
+        <div className="card">
+          <h2>Genre</h2>
+          <div className="genre-row">
+            <GenreSelect
+              item={item}
+              categories={categories}
+              disabled={!editable}
+              onSave={async (c) => onSaved((await patch<{ item: Item }>(`/api/items/${item.id}`, { category_id: c })).item)}
+            />
+            <GenreFlag item={item} />
+          </div>
+          <p className="muted small">
+            {item.category_source === "manual"
+              ? "Set by hand. Choose Automatic to let BOSS choose from the subjects again."
+              : item.category_basis
+                ? `BOSS chose this from: ${item.category_basis}`
+                : "No subjects were found for this title. Choose a genre by hand."}
+          </p>
+        </div>
+      )}
+
       <ItemForm item={item} types={types} consignors={consignors} locations={locations} editable={editable} onSaved={onSaved} />
       {editable && item.work_id && <WorkForm item={item} onSaved={onSaved} />}
       {item.tracks_inventory && can(staff, "inventory") && <LabelExport ids={[item.id]} single />}
@@ -76,6 +119,10 @@ export function ItemPage() {
           <input type="file" accept="image/*" capture="environment" onChange={(e) => e.target.files?.[0] && upload(e.target.files[0])} />
         </div>
       )}
+
+      {editable && item.tracks_inventory && (item.status === "in_stock" || item.status === "held") && <RemoveCard item={item} onDone={onSaved} />}
+      {editable && item.status === "removed" && <RestockCard item={item} onDone={onSaved} />}
+      {item.tracks_inventory && <History events={data.events} item={item} />}
 
       {data.quotes.length > 0 && (
         <div className="card">
@@ -372,5 +419,151 @@ function WorkForm({ item, onSaved }: { item: Item; onSaved: (i: Item) => void })
         {msg && <span className={msg === "Saved." ? "ok" : "error"}>{msg}</span>}
       </div>
     </form>
+  );
+}
+
+function RemoveCard({ item, onDone }: { item: Item; onDone: (i: Item) => void }) {
+  const [open, setOpen] = useState(false);
+  const [reason, setReason] = useState(item.consignor_id ? "consignment_returned" : "");
+  const [qty, setQty] = useState(String(item.quantity));
+  const [note, setNote] = useState("");
+  const [err, setErr] = useState<string | null>(null);
+  if (!open)
+    return (
+      <p>
+        <button className="link danger" onClick={() => setOpen(true)}>
+          Remove from inventory…
+        </button>
+      </p>
+    );
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    const n = Number(qty);
+    const all = n >= item.quantity;
+    if (!confirm(all ? `Remove ${item.sku} from inventory?` : `Remove ${n} of ${item.quantity} copies of ${item.sku}?`)) return;
+    try {
+      const r = await post<{ item: Item }>(`/api/items/${item.id}/remove`, { reason, quantity: n, note: note || null });
+      setOpen(false);
+      onDone(r.item);
+    } catch (x) {
+      setErr((x as Error).message);
+    }
+  };
+  return (
+    <form className="card grid" onSubmit={submit}>
+      <h2>Remove from inventory</h2>
+      <p className="muted small">For anything other than a sale. The item keeps its record and history.</p>
+      <label>
+        Reason
+        <select value={reason} onChange={(e) => setReason(e.target.value)} required>
+          <option value="">Choose…</option>
+          {REMOVAL_REASONS.map((r) => (
+            <option key={r.value} value={r.value}>
+              {r.label}
+            </option>
+          ))}
+        </select>
+      </label>
+      {item.quantity > 1 && (
+        <label>
+          Copies
+          <input type="number" min={1} max={item.quantity} value={qty} onChange={(e) => setQty(e.target.value)} />
+        </label>
+      )}
+      <label>
+        Note
+        <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Optional" />
+      </label>
+      <div className="row">
+        <button className="danger" disabled={!reason}>
+          Remove
+        </button>
+        <button type="button" className="link" onClick={() => setOpen(false)}>
+          Cancel
+        </button>
+      </div>
+      {err && <p className="error">{err}</p>}
+    </form>
+  );
+}
+
+function RestockCard({ item, onDone }: { item: Item; onDone: (i: Item) => void }) {
+  const [qty, setQty] = useState("1");
+  const [err, setErr] = useState<string | null>(null);
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    try {
+      onDone((await post<{ item: Item }>(`/api/items/${item.id}/restock`, { quantity: Number(qty) })).item);
+    } catch (x) {
+      setErr((x as Error).message);
+    }
+  };
+  return (
+    <form className="card row" onSubmit={submit}>
+      <span>
+        Removed{item.removed_at ? ` ${new Date(item.removed_at).toLocaleDateString()}` : ""}.
+      </span>
+      <label>
+        Copies <input type="number" min={1} value={qty} onChange={(e) => setQty(e.target.value)} style={{ width: "5rem" }} />
+      </label>
+      <button>Put back in stock</button>
+      {err && <span className="error small">{err}</span>}
+    </form>
+  );
+}
+
+const REASON_WORDS = Object.fromEntries(REMOVAL_REASONS.map((r) => [r.value, r.label]));
+
+function describeEvent(e: ItemEvent): string {
+  const d = e.detail ?? {};
+  const copies = (n: number | null) => (n ? `${n} cop${n === 1 ? "y" : "ies"}` : "");
+  const val = (k: string, v: unknown) => (v === null || v === undefined || v === "" ? "none" : k === "price" ? money(Number(v)) : k === "condition" ? conditionLabel(String(v)) : String(v));
+  switch (e.kind) {
+    case "added":
+      return `Added to BOSS${e.quantity ? ` (${copies(e.quantity)})` : ""}`;
+    case "stocked":
+      return `Put in inventory${e.quantity ? ` (${copies(e.quantity)})` : ""}`;
+    case "removed":
+      return `Removed: ${REASON_WORDS[e.reason ?? ""] ?? e.reason} (${copies(e.quantity)}${d.left ? `, ${d.left} left` : ""})`;
+    case "restocked":
+      return `Back in stock (${copies(e.quantity)})`;
+    case "sold":
+      return `Sold (${copies(e.quantity)})`;
+    case "returned":
+      return `Returned by a customer (${copies(e.quantity)})`;
+    default:
+      return `${e.kind[0]!.toUpperCase()}${e.kind.slice(1)}: ${val(e.kind, d.from)} → ${val(e.kind, d.to)}`;
+  }
+}
+
+function History({ events, item }: { events: ItemEvent[]; item: Item }) {
+  return (
+    <div className="card">
+      <h2>History</h2>
+      <p className="muted small">
+        {item.stocked_at ? `In inventory since ${new Date(item.stocked_at).toLocaleDateString()}` : "Not in inventory yet"}
+        {item.removed_at ? ` · removed ${new Date(item.removed_at).toLocaleDateString()}` : ""}
+      </p>
+      {events.length ? (
+        <ol className="history">
+          {events.map((e) => (
+            <li key={e.id}>
+              <span className="when">{new Date(e.at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}</span>
+              <span>
+                {describeEvent(e)}
+                {(e.staff_name || e.note) && (
+                  <span className="muted small">
+                    {" "}
+                    — {[e.staff_name, e.note].filter(Boolean).join(" · ")}
+                  </span>
+                )}
+              </span>
+            </li>
+          ))}
+        </ol>
+      ) : (
+        <p className="muted">Nothing recorded yet.</p>
+      )}
+    </div>
   );
 }

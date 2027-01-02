@@ -8,7 +8,7 @@ import { getItems } from "../items.ts";
 import { loadPricingSettings } from "../services/pricing.ts";
 
 export const LABEL_FIELDS = [
-  "SKU", "Barcode", "Title", "Author", "Price", "Condition", "Location", "ISBN", "Format", "Publisher", "Year", "Consignor", "Notes",
+  "SKU", "Barcode", "Title", "Author", "Price", "Condition", "Location", "ISBN", "Format", "Publisher", "Year", "Consignor", "Notes", "Genre", "Genre code",
 ] as const;
 type LabelField = (typeof LABEL_FIELDS)[number];
 
@@ -134,6 +134,10 @@ export function adminRoutes(app: FastifyInstance, db: Db) {
           return it.consignor_name ?? "";
         case "Notes":
           return it.condition_notes ?? "";
+        case "Genre":
+          return it.category_name ?? "";
+        case "Genre code":
+          return it.category_code ?? "";
       }
     };
     // One label per copy, unless ?one_per_item=1 or ?copies=N (a replacement label). Café items get none.

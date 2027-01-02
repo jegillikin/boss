@@ -11,6 +11,8 @@ export interface BookMetadata {
   /** Publisher's list price in cents, used for buyback offers. */
   listPriceCents: number | null;
   coverUrl: string | null;
+  subjects: string[];
+  dewey: string | null;
 }
 
 interface IsbndbBook {
@@ -23,6 +25,8 @@ interface IsbndbBook {
   pages?: number;
   msrp?: number | string;
   image?: string;
+  subjects?: string[];
+  dewey_decimal?: string | string[];
 }
 
 /** Look up one ISBN in ISBNdb. Returns null when ISBNdb has no record. */
@@ -45,6 +49,8 @@ export async function isbndbLookup(isbn13: string): Promise<BookMetadata | null>
       pages: b.pages ?? null,
       listPriceCents: Number.isFinite(msrp) && msrp > 0 ? Math.round(msrp * 100) : null,
       coverUrl: b.image ?? null,
+      subjects: (b.subjects ?? []).filter((x) => typeof x === "string" && x.trim()),
+      dewey: (Array.isArray(b.dewey_decimal) ? b.dewey_decimal[0] : b.dewey_decimal) ?? null,
     };
   } catch (e) {
     if (e instanceof HttpError && e.status === 404) return null;
