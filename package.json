@@ -1,6 +1,6 @@
 {
   "name": "boss",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "description": "BOSS (Bookstore Operations and Sales System) for Jason's Books & Coffee: Phase 0 test kit",
   "type": "module",
@@ -31,12 +31,14 @@
     "@fastify/multipart": "^10.1.10",
     "@fastify/static": "^11.0.0",
     "fastify": "^5.2.0",
+    "nodemailer": "^11.4.1",
     "pg": "^8.23.1",
     "tsx": "^4.19.0"
   },
   "devDependencies": {
     "@electric-sql/pglite": "^0.2.17",
     "@types/node": "^22.10.0",
+    "@types/nodemailer": "^8.0.2",
     "@types/pg": "^8.23.1",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",

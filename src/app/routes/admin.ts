@@ -202,12 +202,18 @@ export function adminRoutes(app: FastifyInstance, db: Db) {
 
   app.put("/api/settings/:key", manager, async (req) => {
     const key = (req.params as { key: string }).key;
-    const allowed = ["tax_rate", "buyback_pct_of_list", "store_name", "pricing"];
+    const allowed = ["tax_rate", "buyback_pct_of_list", "store_name", "pricing", "cash_float", "store_address", "store_email", "receipt_footer"];
     if (!allowed.includes(key)) throw new HttpProblem(404, "Unknown setting.");
     const value = body(req.body).value;
     if (value === undefined) throw new HttpProblem(400, "value is required.");
     if ((key === "tax_rate" || key === "buyback_pct_of_list") && (typeof value !== "number" || value < 0 || value > 1)) {
       throw new HttpProblem(400, "Use a fraction between 0 and 1, for example 0.06.");
+    }
+    if (key === "cash_float" && (!Number.isInteger(value) || (value as number) < 0 || (value as number) > 10_000_000)) {
+      throw new HttpProblem(400, "The float is a whole number of cents, for example 10000 for $100.");
+    }
+    if (["store_name", "store_address", "store_email", "receipt_footer"].includes(key) && (typeof value !== "string" || value.length > 500)) {
+      throw new HttpProblem(400, "Use text of up to 500 characters.");
     }
     await db.query(
       "INSERT INTO setting (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",

@@ -69,7 +69,7 @@ export function ConsignorsPage() {
                 {c.copies}
                 {c.copies_in_drafts > 0 && <div className="small muted">{c.copies_in_drafts} not yet committed</div>}
               </td>
-              <td className="num">{money(c.balance_owed)}</td>
+              <td className="num">{staff.is_manager ? <Link to={`/consignors/${c.id}`}>{money(c.balance_owed)}</Link> : money(c.balance_owed)}</td>
               <td>
                 {staff.is_manager && (
                   <button className="link" onClick={() => patch(`/api/consignors/${c.id}`, { active: !c.active }).then(reload)}>

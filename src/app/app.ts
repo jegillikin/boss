@@ -13,6 +13,10 @@ import { adminRoutes } from "./routes/admin.ts";
 import { authRoutes } from "./routes/auth.ts";
 import { intakeRoutes } from "./routes/intake.ts";
 import { itemRoutes } from "./routes/items.ts";
+import { closeRoutes } from "./routes/close.ts";
+import { salesRoutes } from "./routes/sales.ts";
+import { liveMailer, type Mailer } from "./services/mail.ts";
+import { liveSquare, type SquareGateway } from "./services/square.ts";
 
 const WEB_DIST = resolve(dirname(fileURLToPath(import.meta.url)), "../../dist/web");
 
@@ -24,6 +28,10 @@ export interface AppOptions {
   /** Deleted once the Manager replaces the temporary password. */
   firstLoginFile?: string;
   logger?: boolean;
+  /** Square Terminal and payments (tests pass a fake). */
+  square?: SquareGateway;
+  /** Email receipts (tests pass a fake). */
+  mailer?: Mailer;
 }
 
 export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
@@ -48,6 +56,9 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
   intakeRoutes(app, opts.db, opts.worker);
   itemRoutes(app, opts.db, opts.photoDir);
   adminRoutes(app, opts.db);
+  const register = { db: opts.db, square: opts.square ?? liveSquare, mailer: opts.mailer ?? liveMailer() };
+  salesRoutes(app, register);
+  closeRoutes(app, register);
 
   // Uploaded photos
   await app.register(fastifyStatic, { root: opts.photoDir, prefix: "/photos/", decorateReply: false });

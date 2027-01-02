@@ -21,13 +21,13 @@ export async function logEvent(
   q: Queryable,
   itemId: number,
   kind: EventKind,
-  opts: { reason?: string | null; quantity?: number | null; detail?: Record<string, unknown> | null; staffId?: number | null; note?: string | null } = {},
+  opts: { reason?: string | null; quantity?: number | null; detail?: Record<string, unknown> | null; staffId?: number | null; note?: string | null; txnId?: number | null } = {},
 ): Promise<void> {
   await q.query(
-    `INSERT INTO item_event (item_id, kind, reason, quantity, detail, staff_id, note)
-     SELECT i.id, $2, $3, $4, $5, $6, $7 FROM item i JOIN product_type pt ON pt.id = i.product_type_id
+    `INSERT INTO item_event (item_id, kind, reason, quantity, detail, staff_id, note, txn_id)
+     SELECT i.id, $2, $3, $4, $5, $6, $7, $8 FROM item i JOIN product_type pt ON pt.id = i.product_type_id
      WHERE i.id = $1 AND pt.tracks_inventory`,
-    [itemId, kind, opts.reason ?? null, opts.quantity ?? null, opts.detail ? JSON.stringify(opts.detail) : null, opts.staffId ?? null, opts.note ?? null],
+    [itemId, kind, opts.reason ?? null, opts.quantity ?? null, opts.detail ? JSON.stringify(opts.detail) : null, opts.staffId ?? null, opts.note ?? null, opts.txnId ?? null],
   );
 }
 

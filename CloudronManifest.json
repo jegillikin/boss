@@ -4,16 +4,20 @@
   "author": "Jason's Books & Coffee",
   "description": "Bookstore Operations and Sales System: inventory intake, pricing, consignment and labels.",
   "tagline": "Bookstore Operations and Sales System",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "manifestVersion": 2,
   "healthCheckPath": "/api/health",
   "httpPort": 8000,
   "addons": {
     "localstorage": {},
-    "postgresql": {}
+    "postgresql": {},
+    "sendmail": {}
   },
   "memoryLimit": 536870912,
   "icon": "file://logo.png",
-  "tags": ["retail", "inventory"],
+  "tags": [
+    "retail",
+    "inventory"
+  ],
   "minBoxVersion": "7.0.0"
 }

@@ -2,7 +2,7 @@
 
 BOSS (Bookstore Operations and Sales System) runs inventory and sales for Jason's Books & Coffee. It's a web app (installable on Mac, iPhone, iPad and Android) packaged for Cloudron.
 
-**Status:** Phase 0 tests complete (see [RESULTS.md](RESULTS.md)). **Release 1** (intake and consignors) is in this repo: staff sign-in, intake batches with barcode and camera scanning, automatic metadata and pricing, review and commit, item search and editing, books without ISBNs, gift and café items, consignors, DYMO label CSV export, and settings. Checkout comes in Release 2.
+**Status:** Phase 0 tests complete (see [RESULTS.md](RESULTS.md)). **Release 1** (intake and consignors) is in this repo: staff sign-in, intake batches with barcode and camera scanning, automatic metadata and pricing, review and commit, item search and editing, books without ISBNs, gift and café items, consignors, DYMO label CSV export, and settings. **Release 2** (checkout) adds the register with Square Terminal card and gift card payments, cash, comps, manual discounts, voids, manual sales, email receipts, daily close, reports and consignor payouts. Customers, store credit, returns and discount rules come in Release 3.
 
 ## Deploy to Cloudron
 
@@ -25,6 +25,19 @@ cloudron env set --app boss.jasonsbooksandcoffee.com ISBNDB_API_KEY=… \
 
 Any key left out just means that source isn't used. Without ISBNdb, titles come from Open Library and Google Books, but book formats (and so the paperback and hardcover minimums) often won't be known.
 
+### Square Terminal (Release 2)
+
+The register sends card and gift card payments to your paired Square Terminal. It needs your **production** Square values, the same ones used for the Phase 0 gift card test on the real Terminal (they're in your local `.env`):
+
+```sh
+cloudron env set --app boss.jasonsbooksandcoffee.com SQUARE_ENV=production \
+  SQUARE_ACCESS_TOKEN=… SQUARE_LOCATION_ID=… SQUARE_DEVICE_ID=…
+```
+
+If you don't have the device ID, pair again from your computer: set the three production values in `.env`, run `npm run square -- pair`, enter the code on the Terminal's sign-in screen, then run the `npm run square -- device …` command it prints. The token needs the Payments, Devices and Payouts permissions (Payouts lets daily close show deposits). No webhook is needed: BOSS checks the Terminal while a payment is in progress.
+
+Email receipts use Cloudron's mail, which BOSS turns on by itself. To send from a nicer address than the default, set it in the Cloudron dashboard under the app's **Email** settings. **Settings → Register** in BOSS shows whether Square and email are both ready.
+
 To update after pulling new code: `cloudron update --app boss.jasonsbooksandcoffee.com` (it rebuilds on the server; no registry or local Docker needed). Database changes apply automatically on start. Cloudron's backups include the database and uploaded photos.
 
 ## Using it
@@ -36,7 +49,15 @@ To update after pulling new code: `cloudron update --app boss.jasonsbooksandcoff
 - **Batches** have a name (BOSS suggests one) and record who started, committed or cancelled them. **Cancel this batch** discards its drafts; anything already committed from it stays in stock.
 - **Camera scans:** a barcode is read once while it's in view and for 10 seconds after. For several copies of one title, set **Qty** before scanning.
 - **Genres:** BOSS files each book into one of the 40 genre clusters from its Library of Congress subjects, BISAC codes and Dewey number. When the evidence is thin or split it shows **Check genre**. Pick a genre on the row or the item page to override; choose **Automatic** to hand it back. The batch page totals books by genre and can sort by genre, and **Items** filters by genre or **Genre to check**. Labels can include **Genre** or **Genre code**.
-- **History:** every item page lists when it was added, put in stock, changed (price, quantity, location, condition, consignor, genre), and removed. **Remove from inventory** takes copies out for a reason (returned to consignor, damaged, lost, donated, pulled, count correction, other); **Put back in stock** reverses it. Sales and returns join the history in Release 2.
+- **History:** every item page lists when it was added, put in stock, changed (price, quantity, location, condition, consignor, genre), and removed. **Remove from inventory** takes copies out for a reason (returned to consignor, damaged, lost, donated, pulled, count correction, other); **Put back in stock** reverses it. Sales and voids appear there too; returns come in Release 3.
+- **Register:** scan a SKU label or ISBN, tap a café button, or use **Quick add** for a book that isn't in BOSS yet (description, price, type). **Price/discount** on a line changes its price or takes dollars or a percent off; **Discount the whole sale** does the same for the cart. Every change is logged in **Reports → Overrides and discounts**.
+- **Paying:** take any mix of **Cash** (BOSS works out the change), **Card** and **Gift card** on the Terminal, and **Comp**. Lower the amount to split a sale. A gift card with less on it covers what it has and the rest stays due. Card approvals are only captured when the sale is fully paid, so abandoning a cart moves no money. The sale completes when the balance reaches zero.
+- **Comp** writes a sale (or part of one) off with no cash or card. It needs a reason, and comps are shown on their own in daily close and **Reports → Comps**. Sales tax on comped sales is listed separately on the sales tax report.
+- **Receipts:** choose none, the Terminal's own receipt, or email to a typed-in address. Receipts can be resent from the sale's page.
+- **Voids:** open the sale from **Sales** and choose **Void**. Today only, before the day is closed. Cards are refunded through Square, BOSS tells you how much cash to hand back, items go back in stock and consignor shares are reversed.
+- **Manual sale** (`/manual-sale`): for a sale taken on the Square app during an outage. Payments are recorded, not charged, and the sale can be dated.
+- **Daily close:** count the drawer and enter it. BOSS compares it with the float (set in **Settings → Register**) plus the day's cash, compares its card totals with Square's, lists comps, and locks the day. A Manager can reopen a day.
+- **Consignors:** a consignor's **Owed** amount opens their ledger (each sale's share, reversals, payouts). **Record payout** after you've paid them.
 - **Replacement label:** open the item and use **Replacement label** to download a one-label CSV for DYMO Connect.
 - **Install as an app:** open BOSS in Safari and choose Share → Add to Home Screen (iPhone, iPad), or Install in Chrome (Android, Mac).
 

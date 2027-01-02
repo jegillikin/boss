@@ -19,6 +19,9 @@ export function SettingsPage() {
   const [p, setP] = useState<Pricing | null>(null);
   const [tax, setTax] = useState("");
   const [buyback, setBuyback] = useState("");
+  const [float, setFloat] = useState("");
+  const [address, setAddress] = useState("");
+  const [footer, setFooter] = useState("");
   const [msg, setMsg] = useState<string | null>(null);
 
   useEffect(() => {
@@ -26,6 +29,9 @@ export function SettingsPage() {
     setP(data.pricing);
     setTax(String(Number(data.settings.tax_rate ?? 0.06) * 100));
     setBuyback(String(Number(data.settings.buyback_pct_of_list ?? 0.25) * 100));
+    setFloat((Number(data.settings.cash_float ?? 10000) / 100).toFixed(2));
+    setAddress(String(data.settings.store_address ?? ""));
+    setFooter(String(data.settings.receipt_footer ?? ""));
   }, [data]);
 
   if (error) return <p className="error">{error}</p>;
@@ -36,6 +42,9 @@ export function SettingsPage() {
       await put("/api/settings/tax_rate", { value: Number(tax) / 100 });
       await put("/api/settings/buyback_pct_of_list", { value: Number(buyback) / 100 });
       await put("/api/settings/pricing", { value: p });
+      await put("/api/settings/cash_float", { value: Math.round(Number(float) * 100) || 0 });
+      await put("/api/settings/store_address", { value: address });
+      await put("/api/settings/receipt_footer", { value: footer });
       setMsg("Saved. New lookups use these settings; existing prices don't change.");
       reload();
     } catch (e) {
@@ -61,6 +70,23 @@ export function SettingsPage() {
           Buyback offer (% of list price)
           <input inputMode="decimal" value={buyback} onChange={(e) => setBuyback(e.target.value)} />
         </label>
+      </div>
+      <div className="card grid">
+        <h2 className="wide">Register</h2>
+        <label>
+          Cash drawer float ($)
+          <input inputMode="decimal" value={float} onChange={(e) => setFloat(e.target.value)} />
+          <span className="small muted">The same every day. Daily close expects the float plus the day's cash sales.</span>
+        </label>
+        <label>
+          Store address (on email receipts)
+          <input value={address} onChange={(e) => setAddress(e.target.value)} placeholder="123 Main St, Town, MI" />
+        </label>
+        <label className="wide">
+          Receipt footer
+          <input value={footer} onChange={(e) => setFooter(e.target.value)} />
+        </label>
+        <SquareStatus />
       </div>
       <div className="card grid">
         <h2 className="wide">Pricing</h2>
@@ -210,5 +236,18 @@ function Locations() {
         {err && <span className="error">{err}</span>}
       </form>
     </div>
+  );
+}
+
+/** Whether the Terminal and email receipts are set up on the server (they're set with cloudron env, not here). */
+function SquareStatus() {
+  const { data } = useData<{ squareConfigured: boolean; squareEnv: string; mailConfigured: boolean }>("/api/register");
+  if (!data) return null;
+  return (
+    <p className="wide small">
+      Square Terminal: {data.squareConfigured ? <b className="ok">connected ({data.squareEnv})</b> : <b className="error">not set up</b>} · Email receipts:{" "}
+      {data.mailConfigured ? <b className="ok">ready</b> : <b className="error">not set up</b>}
+      {!data.squareConfigured && <span className="muted"> — see the README, "Square Terminal".</span>}
+    </p>
   );
 }

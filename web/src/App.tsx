@@ -9,6 +9,11 @@ import { ItemPage } from "./pages/Item.tsx";
 import { ItemsPage } from "./pages/Items.tsx";
 import { SettingsPage } from "./pages/Settings.tsx";
 import { StaffPage } from "./pages/Staff.tsx";
+import { ClosePage } from "./pages/Close.tsx";
+import { ConsignorLedgerPage } from "./pages/ConsignorLedger.tsx";
+import { RegisterPage } from "./pages/Register.tsx";
+import { ReportsPage } from "./pages/Reports.tsx";
+import { SaleDetailPage, SalesPage } from "./pages/Sales.tsx";
 
 const StaffCtx = createContext<Staff | null>(null);
 export const useStaff = () => useContext(StaffCtx)!;
@@ -51,9 +56,13 @@ export function App() {
       <header className="top">
         <span className="brand"><img src="/icon.svg" alt="" className="logo" />BOSS <span className="version">v{__BOSS_VERSION__}</span></span>
         <nav>
+          {can(staff, "sales") && <NavLink to="/register">Register</NavLink>}
+          {can(staff, "sales") && <NavLink to="/sales">Sales</NavLink>}
           {can(staff, "inventory") && <NavLink to="/intake">Intake</NavLink>}
           <NavLink to="/items">Items</NavLink>
           {can(staff, "inventory") && <NavLink to="/consignors">Consignors</NavLink>}
+          {can(staff, "sales") && <NavLink to="/close">Close</NavLink>}
+          {can(staff, "sales") && <NavLink to="/reports">Reports</NavLink>}
           {staff.is_manager && <NavLink to="/staff">Staff</NavLink>}
           {staff.is_manager && <NavLink to="/settings">Settings</NavLink>}
         </nav>
@@ -67,7 +76,16 @@ export function App() {
       </header>
       <main>
         <Routes>
-          <Route path="/" element={<Navigate to={can(staff, "inventory") ? "/intake" : "/items"} replace />} />
+          <Route path="/" element={<Navigate to={can(staff, "sales") ? "/register" : can(staff, "inventory") ? "/intake" : "/items"} replace />} />
+          <Route path="/register" element={<RegisterPage key="reg" />} />
+          <Route path="/register/:id" element={<RegisterPage key="reg" />} />
+          <Route path="/manual-sale" element={<RegisterPage key="man" manual />} />
+          <Route path="/manual-sale/:id" element={<RegisterPage key="man" manual />} />
+          <Route path="/sales" element={<SalesPage />} />
+          <Route path="/sales/:id" element={<SaleDetailPage />} />
+          <Route path="/close" element={<ClosePage />} />
+          <Route path="/reports" element={<ReportsPage />} />
+          <Route path="/consignors/:id" element={<ConsignorLedgerPage />} />
           <Route path="/intake" element={<BatchesPage />} />
           <Route path="/intake/:id" element={<BatchPage />} />
           <Route path="/items" element={<ItemsPage />} />

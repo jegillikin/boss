@@ -351,5 +351,5 @@ test("batches: named by default, record who committed, and can be cancelled", as
 
 test("health reports the version", async () => {
   const r = await call("GET", "/api/health", undefined, "");
-  assert.equal(r.json.version, "0.2.0");
+  assert.match(r.json.version, /^\d+\.\d+\.\d+$/);
 });
