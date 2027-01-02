@@ -80,6 +80,7 @@ function SaleScreen({ id, info, onNew }: { id: number; info: RegisterInfo | null
   const [err, setErr] = useState<string | null>(null);
   const [choices, setChoices] = useState<Choice[] | null>(null);
   const [quick, setQuick] = useState<{ description: string } | null>(null);
+  const [gift, setGift] = useState<{ gan: string } | null>(null);
   const [camera, setCamera] = useState(false);
   const [code, setCode] = useState("");
   const scanRef = useRef<HTMLInputElement>(null);
@@ -126,6 +127,10 @@ function SaleScreen({ id, info, onNew }: { id: number; info: RegisterInfo | null
     } catch (e) {
       const ae = e as ApiError;
       if (ae.status === 300 && Array.isArray(ae.data.choices)) setChoices(ae.data.choices as Choice[]);
+      else if (ae.data?.giftCard) {
+        setErr(null);
+        setGift({ gan: String(ae.data.giftCard) });
+      }
       else if (ae.data?.quickAdd) {
         setErr(ae.message);
         setQuick({ description: `ISBN ${String(ae.data.isbn13)}` });
@@ -185,6 +190,9 @@ function SaleScreen({ id, info, onNew }: { id: number; info: RegisterInfo | null
                   <button type="button" onClick={() => setQuick({ description: "" })}>
                     Quick add
                   </button>
+                  <button type="button" onClick={() => setGift({ gan: "" })} disabled={!info?.squareConfigured} title={info?.squareConfigured ? undefined : "Square isn't set up"}>
+                    Sell gift card
+                  </button>
                 </form>
                 {camera && <CameraScanner onCode={addCode} onClose={() => setCamera(false)} />}
                 {info && info.cafe.length > 0 && (
@@ -205,6 +213,16 @@ function SaleScreen({ id, info, onNew }: { id: number; info: RegisterInfo | null
                     onAdd={async (q) => {
                       const r = await act(() => post(`/api/sales/${id}/lines`, { quick: q }));
                       if (r) setQuick(null);
+                    }}
+                  />
+                )}
+                {gift && (
+                  <GiftCardForm
+                    initialGan={gift.gan}
+                    onCancel={() => setGift(null)}
+                    onAdd={async (gan, amount) => {
+                      const r = await act(() => post(`/api/sales/${id}/lines`, { gift_card: { gan, amount } }));
+                      if (r) setGift(null);
                     }}
                   />
                 )}
@@ -292,10 +310,13 @@ function CartLine({ line, locked, saleId, act }: { line: SaleLine; locked: boole
               .join(" · ")}
           </div>
           {overridden && <div className="small">Was {money(line.list_price)}</div>}
+          {line.gift_card_gan && (
+            <div className="small muted">{line.gift_card_action === "load" ? "Adds to the card's balance" : "New card: activated"} when the sale is paid. Pay with cash or a card.</div>
+          )}
           {discount > 0 && <div className="small ok">−{money(discount)} {line.line_discount_pct ? `(${line.line_discount_pct}% off)` : "off"}</div>}
         </td>
         <td className="cl-qty num">
-          {locked ? (
+          {locked || line.gift_card_gan ? (
             `× ${line.quantity}`
           ) : (
             <select value={line.quantity} aria-label="Quantity" onChange={(e) => save({ quantity: Number(e.target.value) })}>
@@ -311,9 +332,11 @@ function CartLine({ line, locked, saleId, act }: { line: SaleLine; locked: boole
           <b>{money(line.gross - discount)}</b>
           {!locked && (
             <div className="small">
-              <button className="link" onClick={() => setEditing(!editing)}>
-                Price/discount
-              </button>{" "}
+              {!line.gift_card_gan && (
+                <button className="link" onClick={() => setEditing(!editing)}>
+                  Price/discount
+                </button>
+              )}{" "}
               <button className="link danger" onClick={() => act(() => del(`/api/sales/${saleId}/lines/${line.id}`))}>
                 Remove
               </button>
@@ -696,6 +719,7 @@ function Finished({ sale, onNew, onChange, mailReady }: { sale: Sale; onNew: () 
           {change > 0 && <p className="big-change">Change due: {money(change)}</p>}
           {sale.receipt_sent_at && <p className="ok">Receipt emailed to {sale.receipt_email}.</p>}
           {sale.receipt === "email" && !sale.receipt_sent_at && <p className="error">The email receipt didn't go out. Send it again below.</p>}
+          <GiftCardStatus sale={sale} onChange={onChange} />
         </>
       ) : (
         <h2>{sale.void_reason === "Abandoned before payment" ? "Sale abandoned" : "Sale voided"}</h2>
@@ -735,3 +759,104 @@ export function EmailReceipt({ sale, onSent }: { sale: Sale; onSent: (s: Sale) =
     </form>
   );
 }
+
+function GiftCardForm({ initialGan, onAdd, onCancel }: { initialGan: string; onAdd: (gan: string, amount: number) => void; onCancel: () => void }) {
+  const [gan, setGan] = useState(initialGan);
+  const [amount, setAmount] = useState("");
+  const [card, setCard] = useState<null | { status: string; balance: number | null; error?: string }>(null);
+  const digits = gan.replace(/[\s-]/g, "");
+  const valid = /^7783\d{12}$/.test(digits);
+  useEffect(() => {
+    setCard(null);
+    if (!valid) return;
+    get<{ status: string; card: { balance: number } | null }>(`/api/gift-cards/${digits}`)
+      .then((r) => setCard({ status: r.status, balance: r.card?.balance ?? null }))
+      .catch((e) => setCard({ status: "unknown", balance: null, error: (e as Error).message }));
+  }, [digits, valid]);
+  const blocked = card && !["new", "pending", "active", "unknown"].includes(card.status);
+  return (
+    <form
+      className="card row wrap"
+      onSubmit={(e) => {
+        e.preventDefault();
+        const c = parseMoney(amount);
+        if (valid && c) onAdd(digits, c);
+      }}
+    >
+      <strong className="wide">Sell or reload a Square gift card</strong>
+      <label className="grow">
+        Card number (scan the back of the card)
+        <input value={gan} onChange={(e) => setGan(e.target.value)} inputMode="numeric" autoFocus placeholder="7783 …" />
+      </label>
+      <label>
+        Amount ($)
+        <input className="short" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} required />
+      </label>
+      <button className="primary" disabled={!valid || !parseMoney(amount) || !!blocked}>
+        {card?.status === "active" ? "Add reload" : "Add gift card"}
+      </button>
+      <button type="button" className="link" onClick={onCancel}>
+        Cancel
+      </button>
+      <p className="wide small">
+        {!digits ? (
+          <span className="muted">The card's number is 16 digits starting with 7783.</span>
+        ) : !valid ? (
+          <span className="error">That isn't a Square gift card number (16 digits starting with 7783).</span>
+        ) : !card ? (
+          <span className="muted">Checking the card…</span>
+        ) : card.error ? (
+          <span className="error">{card.error}</span>
+        ) : card.status === "active" ? (
+          <span>Active card, balance {money(card.balance)}. The amount is added to it.</span>
+        ) : card.status === "new" || card.status === "pending" ? (
+          <span>New card. It's activated with this amount when the sale is paid.</span>
+        ) : (
+          <span className="error">Square says this card is {card.status}. It can't be loaded.</span>
+        )}
+      </p>
+    </form>
+  );
+}
+
+/** After a sale: which gift cards were loaded, and a retry if Square refused one. */
+function GiftCardStatus({ sale, onChange }: { sale: Sale; onChange: (s: Sale) => void }) {
+  const cards = sale.lines.filter((l) => l.gift_card_gan);
+  const [busy, setBusy] = useState(false);
+  if (!cards.length) return null;
+  const failed = cards.some((l) => l.gift_card_status === "failed");
+  return (
+    <div className={failed ? "card warn" : ""}>
+      {cards.map((l) => (
+        <p key={l.id} className={l.gift_card_status === "failed" ? "error" : l.gift_card_status === "done" ? "ok" : ""}>
+          Gift card ····{l.gift_card_gan!.slice(-4)}:{" "}
+          {l.gift_card_status === "done"
+            ? `${money(l.gross)} ${l.gift_card_action === "load" ? "added" : "loaded; the card is active"}.`
+            : l.gift_card_status === "reversed"
+              ? "taken back off the card (sale voided)."
+              : l.gift_card_status === "failed"
+                ? `not loaded yet. ${l.gift_card_error ?? ""}`
+                : "waiting to be loaded."}
+        </p>
+      ))}
+      {failed && (
+        <button
+          className="primary"
+          disabled={busy}
+          onClick={async () => {
+            setBusy(true);
+            try {
+              onChange((await post<{ sale: Sale }>(`/api/sales/${sale.id}/gift-cards/retry`)).sale);
+            } finally {
+              setBusy(false);
+            }
+          }}
+        >
+          Try loading again
+        </button>
+      )}
+    </div>
+  );
+}
+
+export const GiftCardStatusExport = GiftCardStatus;

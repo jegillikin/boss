@@ -20,6 +20,7 @@ interface Summary {
   terminalTotal: number;
   manualCardTotal: number;
   compTotal: number;
+  giftCardsSold: number;
 }
 
 interface CloseData {
@@ -132,6 +133,7 @@ export function ClosePage() {
           <Row label="Taxable sales" value={s.taxable.taxable} />
           <Row label="Tax-exempt sales" value={s.taxable.exempt} />
           {s.voided.count > 0 && <Row label={`Voided (${s.voided.count})`} value={s.voided.total} />}
+          {s.giftCardsSold > 0 && <Row label="Gift cards sold (included above; not sales)" value={s.giftCardsSold} />}
           <h3>By payment</h3>
           {s.tenders.map((t) => (
             <Row key={t.kind + t.manual} label={`${TENDER_LABEL[t.kind] ?? t.kind}${t.manual ? " (manual)" : ""} · ${t.count}`} value={t.amount} />

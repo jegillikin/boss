@@ -278,3 +278,63 @@ test("store day boundaries follow Michigan time", () => {
   assert.equal(dayBounds("2027-01-15").from.toISOString(), "2027-01-15T05:00:00.000Z"); // EST
   assert.equal(businessDate(new Date("2027-01-02T04:30:00Z")), "2027-01-01", "11:30 p.m. Friday is still Friday");
 });
+
+test("gift cards: a new card is activated when the sale completes; no tax, no discount", async () => {
+  const gan = "7783000011112222";
+  const s = await newSale();
+  assert.equal((await add(s.id, { code: gan })).status, 409, "a gift card scanned into the sale box is pointed to Gift card");
+  assert.equal((await add(s.id, { gift_card: { gan: "1234", amount: 2500 } })).status, 400);
+  await add(s.id, { item_id: ids.latte });
+  let r = await add(s.id, { gift_card: { gan, amount: 2500 } });
+  assert.equal(r.status, 200);
+  assert.equal((await add(s.id, { gift_card: { gan, amount: 500 } })).status, 409, "the same card twice");
+  r = await call("PATCH", `/api/sales/${s.id}`, { cart_discount_pct: 50 });
+  const t = r.json.sale.totals;
+  assert.equal(t.cartDiscount, 225, "the discount applies to the latte only");
+  assert.equal(t.tax, 14, "no tax on the gift card");
+  assert.equal(t.total, 2500 + 225 + 14);
+  const gcLine = r.json.sale.lines.find((l: { gift_card_gan: string | null }) => l.gift_card_gan);
+  assert.equal(gcLine.gift_card_action, "activate");
+  assert.equal(gcLine.description, "Gift card ····2222");
+
+  // A gift card or a comp can cover the latte, not the gift card.
+  assert.equal((await call("POST", `/api/sales/${s.id}/tenders`, { kind: "comp", note: "x", amount: 1000 })).status, 409);
+  r = await call("POST", `/api/sales/${s.id}/tenders`, { kind: "comp", note: "Staff coffee" });
+  assert.equal(r.json.sale.tenders[0].amount, 239, "comp capped at the non-gift-card part");
+  assert.equal((await call("POST", `/api/sales/${s.id}/tenders`, { kind: "comp", note: "again" })).status, 409);
+  r = await call("POST", `/api/sales/${s.id}/tenders`, { kind: "cash", given: 2500 });
+  assert.equal(r.json.sale.status, "completed");
+  const card = square.giftCards.get(gan)!;
+  assert.equal(card.state, "ACTIVE");
+  assert.equal(card.balance, 2500);
+  assert.equal(r.json.sale.lines.find((l: { gift_card_gan: string | null }) => l.gift_card_gan).gift_card_status, "done");
+  ids.gcSale = s.id;
+});
+
+test("gift cards: an active card is reloaded; a failed load can be retried without loading twice", async () => {
+  const gan = "7783000011112222";
+  const bal = (await call("GET", `/api/gift-cards/${gan}`)).json;
+  assert.equal(bal.card.balance, 2500);
+  const s = await newSale();
+  let r = await add(s.id, { gift_card: { gan, amount: 1000 } });
+  assert.equal(r.json.sale.lines[0].gift_card_action, "load");
+  square.failNextFund = true;
+  r = await call("POST", `/api/sales/${s.id}/tenders`, { kind: "cash", given: 1000 });
+  assert.equal(r.json.sale.status, "completed", "the sale completes; the money was taken");
+  assert.equal(r.json.sale.lines[0].gift_card_status, "failed");
+  assert.equal(square.giftCards.get(gan)!.balance, 2500);
+  r = await call("POST", `/api/sales/${s.id}/gift-cards/retry`);
+  assert.equal(r.json.sale.lines[0].gift_card_status, "done");
+  await call("POST", `/api/sales/${s.id}/gift-cards/retry`);
+  assert.equal(square.giftCards.get(gan)!.balance, 3500, "loaded once");
+});
+
+test("gift cards: voiding takes the money back off the card; reported apart from sales", async () => {
+  const r = await call("POST", `/api/sales/${ids.gcSale}/void`, { reason: "Wrong amount" });
+  assert.equal(r.json.sale.status, "voided");
+  assert.equal(square.giftCards.get("7783000011112222")!.balance, 1000);
+  const c = (await call("GET", `/api/close/${businessDate()}`)).json.summary;
+  assert.equal(c.giftCardsSold, 1000, "the reload still counts; the voided sale doesn't");
+  const tax = (await call("GET", `/api/reports/tax?month=${businessDate().slice(0, 7)}`)).json;
+  assert.ok(tax.rows.every((row: { exempt_sales: number }) => row.exempt_sales === 0), "gift cards aren't exempt sales");
+});

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 
 // Native BarcodeDetector where it exists (Android Chrome), ZXing-WASM elsewhere (iPhone, iPad, Mac Safari).
 type Detector = { detect(src: HTMLVideoElement): Promise<{ rawValue: string; format: string }[]> };
-const FORMATS = ["ean_13", "ean_8", "upc_a", "upc_e", "code_128"];
+const FORMATS = ["ean_13", "ean_8", "upc_a", "upc_e", "code_128", "code_39", "itf", "pdf417"];
 
 async function makeDetector(): Promise<Detector> {
   const w = window as unknown as { BarcodeDetector?: { new (o: object): Detector; getSupportedFormats(): Promise<string[]> } };

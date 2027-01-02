@@ -64,9 +64,10 @@ export async function daySummary(q: Queryable, date: string) {
     )
   ).rows;
   const taxable = (
-    await q.query<{ taxable: number; exempt: number }>(
+    await q.query<{ taxable: number; exempt: number; gift_cards: number }>(
       `SELECT coalesce(sum(l.unit_price * l.quantity - l.line_discount - l.cart_discount_share) FILTER (WHERE l.taxable), 0)::int AS taxable,
-              coalesce(sum(l.unit_price * l.quantity - l.line_discount - l.cart_discount_share) FILTER (WHERE NOT l.taxable), 0)::int AS exempt
+              coalesce(sum(l.unit_price * l.quantity - l.line_discount - l.cart_discount_share) FILTER (WHERE NOT l.taxable AND l.gift_card_gan IS NULL), 0)::int AS exempt,
+              coalesce(sum(l.unit_price * l.quantity) FILTER (WHERE l.gift_card_gan IS NOT NULL), 0)::int AS gift_cards
        FROM txn_line l JOIN txn t ON t.id = l.txn_id
        WHERE t.business_date = $1 AND t.status = 'completed' AND t.type IN ('sale', 'manual_sale')`,
       [date],
@@ -108,6 +109,8 @@ export async function daySummary(q: Queryable, date: string) {
     /** Card and gift card taken on the Square app or Reader and entered as manual sales: also in Square's totals. */
     manualCardTotal: sum("card", true) + sum("square_gift_card", true),
     compTotal: sum("comp"),
+    /** Gift cards sold or reloaded: money owed back to customers, not sales. */
+    giftCardsSold: taxable.gift_cards,
   };
 }
 
@@ -258,6 +261,7 @@ export function closeRoutes(app: FastifyInstance, deps: RegisterDeps) {
               coalesce(sum(l.tax_amount) FILTER (WHERE EXISTS (SELECT 1 FROM tender tn WHERE tn.txn_id = t.id AND tn.kind = 'comp' AND tn.status = 'captured')), 0)::int AS tax_on_comped_sales
        FROM txn_line l JOIN txn t ON t.id = l.txn_id
        WHERE t.status = 'completed' AND t.type IN ('sale', 'manual_sale') AND t.business_date BETWEEN $1 AND $2
+         AND l.gift_card_gan IS NULL
        GROUP BY 1 ORDER BY 1`,
       [from, to],
     );

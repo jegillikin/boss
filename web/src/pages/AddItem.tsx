@@ -7,7 +7,7 @@ import { useData } from "../hooks.ts";
 export function AddItemPage() {
   const nav = useNavigate();
   const [params] = useSearchParams();
-  const types = useData<{ productTypes: ProductType[] }>("/api/product-types").data?.productTypes ?? [];
+  const types = useData<{ productTypes: ProductType[] }>("/api/product-types").data?.productTypes.filter((t) => t.name !== "Gift Card") ?? [];
   const batches = useData<{ batches: Batch[] }>("/api/batches?status=open").data?.batches ?? [];
   const consignors = useData<{ consignors: Consignor[] }>("/api/consignors").data?.consignors.filter((c) => c.active) ?? [];
   const locations = useData<{ locations: Location[] }>("/api/locations").data?.locations.filter((l) => l.active) ?? [];

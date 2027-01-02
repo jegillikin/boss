@@ -18,6 +18,8 @@ export interface LineIn {
   lineDiscountPct?: number;   // or percent off the line (wins if set)
   taxable: boolean;
   consignorSplitPct?: number | null;
+  /** false for a gift card being bought: it's loaded for its full amount, so no discount applies. */
+  discountable?: boolean;
 }
 
 export interface CartIn {
@@ -80,16 +82,19 @@ export function allocate(whole: number, weights: number[]): number[] {
 export function computeCart(c: CartIn): CartOut {
   const first = c.lines.map((l) => {
     const gross = l.unitPrice * l.quantity;
+    if (l.discountable === false) return { gross, lineDiscount: 0 };
     const disc = l.lineDiscountPct ? pctOf(gross, l.lineDiscountPct) : Math.min(Math.max(l.lineDiscount ?? 0, 0), gross);
     return { gross, lineDiscount: Math.min(disc, gross) };
   });
   const afterLine = first.map((f) => f.gross - f.lineDiscount);
   const subtotal = afterLine.reduce((a, b) => a + b, 0);
+  const discountBase = afterLine.map((a, i) => (c.lines[i]!.discountable === false ? 0 : a));
+  const baseTotal = discountBase.reduce((a, b) => a + b, 0);
   const cartDiscount = Math.min(
-    c.cartDiscountPct ? pctOf(subtotal, c.cartDiscountPct) : Math.max(c.cartDiscount ?? 0, 0),
-    subtotal,
+    c.cartDiscountPct ? pctOf(baseTotal, c.cartDiscountPct) : Math.max(c.cartDiscount ?? 0, 0),
+    baseTotal,
   );
-  const shares = allocate(cartDiscount, afterLine);
+  const shares = allocate(cartDiscount, discountBase);
   const nets = afterLine.map((a, i) => a - shares[i]!);
   const taxableNets = nets.map((n, i) => (c.lines[i]!.taxable ? n : 0));
   const taxableBase = taxableNets.reduce((a, b) => a + b, 0);

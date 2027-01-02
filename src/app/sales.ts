@@ -71,6 +71,11 @@ export interface SaleLine {
   consignor_split_pct: number | null;
   quick_add: boolean;
   tracks_inventory: boolean;
+  gift_card_gan: string | null;
+  gift_card_action: "activate" | "load" | null;
+  gift_card_id: string | null;
+  gift_card_status: "pending" | "done" | "failed" | "reversed" | null;
+  gift_card_error: string | null;
   // computed
   gross?: number;
   cart_share?: number;
@@ -116,7 +121,14 @@ export interface Sale {
   void_reason: string | null;
   lines: SaleLine[];
   tenders: SaleTender[];
-  totals: Omit<CartOut, "lines"> & { paid: number; due: number; change: number; pending: number };
+  totals: Omit<CartOut, "lines"> & {
+    paid: number;
+    due: number;
+    change: number;
+    pending: number;
+    /** Gift cards being bought: these can't be paid for with a gift card or a comp. */
+    giftCards: number;
+  };
   locked: boolean; // lines can't change once a payment exists
 }
 
@@ -138,7 +150,8 @@ export async function loadSale(q: Queryable, id: number): Promise<Sale> {
       `SELECT l.id, l.item_id, i.sku, l.description, l.quantity, l.list_price, l.unit_price, l.line_discount, l.line_discount_pct,
               l.taxable, l.tax_rate, l.tax_amount, l.cart_discount_share, l.consignor_share,
               l.product_type_id, pt.name AS product_type, l.consignor_id, c.name AS consignor_name, l.consignor_split_pct,
-              l.quick_add, coalesce(pt.tracks_inventory, true) AS tracks_inventory
+              l.quick_add, coalesce(pt.tracks_inventory, true) AS tracks_inventory,
+              l.gift_card_gan, l.gift_card_action, l.gift_card_id, l.gift_card_status, l.gift_card_error
        FROM txn_line l LEFT JOIN item i ON i.id = l.item_id LEFT JOIN product_type pt ON pt.id = l.product_type_id
        LEFT JOIN consignor c ON c.id = l.consignor_id
        WHERE l.txn_id = $1 ORDER BY l.sort, l.id`,
@@ -176,6 +189,7 @@ export async function loadSale(q: Queryable, id: number): Promise<Sale> {
       lineDiscountPct: l.line_discount_pct ?? undefined,
       taxable: l.taxable,
       consignorSplitPct: l.consignor_split_pct,
+      discountable: !l.gift_card_gan,
     })),
   });
   // Completed sales show what was frozen at completion, never a recalculation.
@@ -207,7 +221,7 @@ export async function loadSale(q: Queryable, id: number): Promise<Sale> {
     cart_discount_pct: num(t.cart_discount_pct),
     lines: lines.map(({ tax_amount: _a, cart_discount_share: _b, stored_share: _c, ...l }) => l),
     tenders,
-    totals: { ...sums, paid, due: Math.max(sums.total - paid, 0), change, pending },
+    totals: { ...sums, paid, due: Math.max(sums.total - paid, 0), change, pending, giftCards: lines.filter((l) => l.gift_card_gan).reduce((a, l) => a + (l.gross ?? 0), 0) },
     locked: tenders.some((x) => x.status !== "canceled" && x.status !== "failed"),
   };
 }
@@ -316,6 +330,7 @@ export async function completeSale(deps: RegisterDeps, id: number, staffId: numb
     await q.query("UPDATE tender SET status = 'captured' WHERE txn_id = $1 AND status = 'approved'", [id]);
   });
 
+  await fundGiftCards(deps, id);
   const done = await loadSale(deps.db, id);
   if (done.receipt === "email" && done.receipt_email) {
     try {
@@ -397,4 +412,42 @@ export async function sendReceipt(deps: RegisterDeps, sale: Sale, to: string): P
 ${footer ? `<p style="color:#555">${escapeHtml(footer)}</p>` : ""}</div>`;
   await deps.mailer.send({ to, subject: `Your receipt from ${store} (${sale.number})`, text, html });
   await deps.db.query("UPDATE txn SET receipt_sent_at = now(), receipt_email = coalesce(receipt_email, $2) WHERE id = $1", [sale.id, to]);
+}
+
+/**
+ * Load the gift cards a completed sale bought. Runs after the payments are
+ * captured, so a declined card never leaves money on a gift card. Each line
+ * uses its own idempotency key, so retrying after a failure never loads twice.
+ */
+export async function fundGiftCards(deps: RegisterDeps, saleId: number): Promise<void> {
+  const sale = await loadSale(deps.db, saleId);
+  if (sale.status !== "completed") return;
+  const instruments = sale.tenders
+    .filter((t) => t.status === "captured")
+    .map((t) => t.square_payment_id ?? `boss-${t.kind}-${t.id}`);
+  for (const l of sale.lines) {
+    if (!l.gift_card_gan || l.gift_card_status === "done" || l.gift_card_status === "reversed") continue;
+    try {
+      let card = l.gift_card_id ? { id: l.gift_card_id } : await deps.square.giftCardByGan(l.gift_card_gan);
+      if (!card) card = await deps.square.registerGiftCard(l.gift_card_gan);
+      await deps.db.query("UPDATE txn_line SET gift_card_id = $2 WHERE id = $1", [l.id, card.id]);
+      await deps.square.fundGiftCard({
+        id: card.id,
+        action: l.gift_card_action ?? "activate",
+        amount: l.gross ?? l.unit_price * l.quantity,
+        instrumentIds: instruments.length ? instruments : [`boss-sale-${sale.number}`],
+        reference: `${sale.number}-${l.id}`,
+        key: `boss-gc-fund-${l.id}`,
+      });
+      await deps.db.query("UPDATE txn_line SET gift_card_status = 'done', gift_card_error = NULL WHERE id = $1", [l.id]);
+    } catch (e) {
+      await deps.db.query("UPDATE txn_line SET gift_card_status = 'failed', gift_card_error = $2 WHERE id = $1", [l.id, (e as Error).message.slice(0, 500)]);
+    }
+  }
+}
+
+/** A Square gift card number: 16 digits starting 7783. Spaces and dashes are ignored. */
+export function cleanGan(raw: string): string | null {
+  const d = raw.replace(/[\s-]/g, "");
+  return /^7783\d{12}$/.test(d) ? d : null;
 }

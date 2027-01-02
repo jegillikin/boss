@@ -14,6 +14,10 @@ export interface SaleLine {
   product_type: string | null;
   consignor_name: string | null;
   quick_add: boolean;
+  gift_card_gan: string | null;
+  gift_card_action: "activate" | "load" | null;
+  gift_card_status: "pending" | "done" | "failed" | "reversed" | null;
+  gift_card_error: string | null;
   gross: number;
   cart_share: number;
   net: number;
@@ -56,7 +60,7 @@ export interface Sale {
   void_reason: string | null;
   lines: SaleLine[];
   tenders: SaleTender[];
-  totals: { subtotal: number; cartDiscount: number; discountTotal: number; taxableBase: number; tax: number; total: number; paid: number; due: number; change: number; pending: number };
+  totals: { subtotal: number; cartDiscount: number; discountTotal: number; taxableBase: number; tax: number; total: number; paid: number; due: number; change: number; pending: number; giftCards: number };
   locked: boolean;
 }
 

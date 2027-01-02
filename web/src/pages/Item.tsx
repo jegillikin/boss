@@ -37,7 +37,7 @@ export function ItemPage() {
     `/api/items/${id}`,
   );
   const categories = useCategories();
-  const types = useData<{ productTypes: ProductType[] }>("/api/product-types").data?.productTypes ?? [];
+  const types = useData<{ productTypes: ProductType[] }>("/api/product-types").data?.productTypes.filter((t) => t.name !== "Gift Card") ?? [];
   const consignors = useData<{ consignors: Consignor[] }>(can(staff, "inventory") ? "/api/consignors" : null).data?.consignors ?? [];
   const locations = useData<{ locations: Location[] }>("/api/locations").data?.locations ?? [];
   const editable = can(staff, "inventory") && !!data && data.item.status !== "sold";

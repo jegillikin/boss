@@ -26,6 +26,13 @@ export interface PaymentState {
   last4: string | null;
 }
 
+export interface GiftCardState {
+  id: string;
+  gan: string;
+  state: "PENDING" | "ACTIVE" | "DEACTIVATED" | "BLOCKED" | string;
+  balance: number;
+}
+
 export interface SquareGateway {
   configured(): boolean;
   createCheckout(amount: number, opts: { reference: string; note: string; partial: boolean }): Promise<CheckoutState>;
@@ -39,6 +46,18 @@ export interface SquareGateway {
   paymentsTotal(from: Date, to: Date): Promise<{ total: number; count: number }>;
   /** Deposits (payouts) that arrived on a date, with net amounts. */
   payouts(from: Date, to: Date): Promise<{ id: string; arrival: string; amount: number; status: string }[]>;
+  /** A gift card by the number printed on it, or null if Square has never seen it (a new physical card). */
+  giftCardByGan(gan: string): Promise<GiftCardState | null>;
+  /** Register a new physical card (it starts PENDING with no balance). */
+  registerGiftCard(gan: string): Promise<GiftCardState>;
+  /**
+   * Put money on a card: ACTIVATE for a new card, LOAD for one already active.
+   * instrumentIds are the payments that bought it (Square uses them for compliance checks).
+   * The key makes a retry safe: Square applies the same key only once.
+   */
+  fundGiftCard(o: { id: string; action: "activate" | "load"; amount: number; instrumentIds: string[]; reference: string; key: string }): Promise<GiftCardState>;
+  /** Take money back off a card (a voided sale). */
+  unfundGiftCard(o: { id: string; amount: number; key: string }): Promise<GiftCardState>;
 }
 
 interface SqCheckout {
@@ -57,6 +76,14 @@ interface SqPayment {
   source_type?: string;
   card_details?: { card?: { card_brand?: string; last_4?: string } };
 }
+
+interface SqGiftCard {
+  id: string;
+  gan: string;
+  state: string;
+  balance_money?: { amount: number };
+}
+const toGift = (g: SqGiftCard): GiftCardState => ({ id: g.id, gan: g.gan, state: g.state, balance: g.balance_money?.amount ?? 0 });
 
 const toCheckout = (c: SqCheckout): CheckoutState => ({ id: c.id, status: c.status, paymentIds: c.payment_ids ?? [], cancelReason: c.cancel_reason });
 
@@ -152,6 +179,54 @@ export const liveSquare: SquareGateway = {
     );
     return (res.payouts ?? []).map((p) => ({ id: p.id, arrival: p.arrival_date, amount: p.amount_money.amount, status: p.status }));
   },
+
+  async giftCardByGan(gan) {
+    try {
+      const { gift_card } = await square<{ gift_card: SqGiftCard }>("POST", "/v2/gift-cards/from-gan", { gan });
+      return toGift(gift_card);
+    } catch (e) {
+      if (/\b404\b|NOT_FOUND/i.test((e as Error).message)) return null;
+      throw e;
+    }
+  },
+
+  async registerGiftCard(gan) {
+    const { gift_card } = await square<{ gift_card: SqGiftCard }>("POST", "/v2/gift-cards", {
+      idempotency_key: `boss-gc-register-${gan}`,
+      location_id: process.env.SQUARE_LOCATION_ID,
+      gift_card: { type: "PHYSICAL", gan },
+    });
+    return toGift(gift_card);
+  },
+
+  async fundGiftCard(o) {
+    const details = { amount_money: usd(o.amount), buyer_payment_instrument_ids: o.instrumentIds, reference_id: o.reference };
+    await square("POST", "/v2/gift-cards/activities", {
+      idempotency_key: o.key,
+      gift_card_activity: {
+        type: o.action === "activate" ? "ACTIVATE" : "LOAD",
+        location_id: process.env.SQUARE_LOCATION_ID,
+        gift_card_id: o.id,
+        ...(o.action === "activate" ? { activate_activity_details: details } : { load_activity_details: details }),
+      },
+    });
+    const { gift_card } = await square<{ gift_card: SqGiftCard }>("GET", `/v2/gift-cards/${o.id}`);
+    return toGift(gift_card);
+  },
+
+  async unfundGiftCard(o) {
+    await square("POST", "/v2/gift-cards/activities", {
+      idempotency_key: o.key,
+      gift_card_activity: {
+        type: "ADJUST_DECREMENT",
+        location_id: process.env.SQUARE_LOCATION_ID,
+        gift_card_id: o.id,
+        adjust_decrement_activity_details: { amount_money: usd(o.amount), reason: "PURCHASE_WAS_REFUNDED" },
+      },
+    });
+    const { gift_card } = await square<{ gift_card: SqGiftCard }>("GET", `/v2/gift-cards/${o.id}`);
+    return toGift(gift_card);
+  },
 };
 
 /** A Terminal in memory, for tests and local demos. */
@@ -226,5 +301,48 @@ export class FakeSquare implements SquareGateway {
   }
   async payouts() {
     return [];
+  }
+  giftCards = new Map<string, GiftCardState>(); // by GAN
+  fundKeys = new Set<string>();
+  /** Test helper: make the next fund call fail, as if Square refused it. */
+  failNextFund = false;
+  async giftCardByGan(gan: string) {
+    const g = this.giftCards.get(gan);
+    return g ? { ...g } : null;
+  }
+  async registerGiftCard(gan: string) {
+    const g = this.giftCards.get(gan) ?? { id: `gc_${++this.n}`, gan, state: "PENDING", balance: 0 };
+    this.giftCards.set(gan, g);
+    return { ...g };
+  }
+  private byId(id: string) {
+    const g = [...this.giftCards.values()].find((x) => x.id === id);
+    if (!g) throw new Error("no such gift card");
+    return g;
+  }
+  async fundGiftCard(o: { id: string; action: "activate" | "load"; amount: number; instrumentIds: string[]; reference: string; key: string }) {
+    if (this.failNextFund) {
+      this.failNextFund = false;
+      throw new Error("Square said no (test)");
+    }
+    const g = this.byId(o.id);
+    if (!o.instrumentIds.length) throw new Error("buyer_payment_instrument_ids required");
+    if (!this.fundKeys.has(o.key)) {
+      this.fundKeys.add(o.key);
+      if (o.action === "activate" && g.state !== "PENDING") throw new Error("card is not PENDING");
+      if (o.action === "load" && g.state !== "ACTIVE") throw new Error("card is not ACTIVE");
+      g.state = "ACTIVE";
+      g.balance += o.amount;
+    }
+    return { ...g };
+  }
+  async unfundGiftCard(o: { id: string; amount: number; key: string }) {
+    const g = this.byId(o.id);
+    if (!this.fundKeys.has(o.key)) {
+      this.fundKeys.add(o.key);
+      if (g.balance < o.amount) throw new Error("INSUFFICIENT_FUNDS");
+      g.balance -= o.amount;
+    }
+    return { ...g };
   }
 }

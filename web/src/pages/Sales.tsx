@@ -3,7 +3,7 @@ import { Link, useParams, useSearchParams } from "react-router-dom";
 import { money, post } from "../api.ts";
 import { useData } from "../hooks.ts";
 import { STATUS_LABEL, TENDER_LABEL, type Sale } from "../sale.ts";
-import { EmailReceipt } from "./Register.tsx";
+import { EmailReceipt, GiftCardStatusExport as GiftCardStatus } from "./Register.tsx";
 
 interface SaleRow {
   id: number;
@@ -163,6 +163,11 @@ export function SaleDetailPage() {
             ))}
         </ul>
       </div>
+      {s.lines.some((l) => l.gift_card_gan) && (
+        <div className="card">
+          <GiftCardStatus sale={s} onChange={(n) => setData({ sale: n })} />
+        </div>
+      )}
       {s.status === "completed" && (
         <div className="card">
           <EmailReceipt sale={s} onSent={(n) => setData({ sale: n })} />

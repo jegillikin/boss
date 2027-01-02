@@ -6,7 +6,9 @@ import { getItems } from "../items.ts";
 import { logEvent } from "../history.ts";
 import {
   businessDate,
+  cleanGan,
   completeSale,
+  fundGiftCards,
   dayClosed,
   getSetting,
   loadSale,
@@ -70,7 +72,7 @@ export function salesRoutes(app: FastifyInstance, deps: RegisterDeps) {
   /** What the register screen needs once: tax rate, café buttons, product types, whether Square and email are set up. */
   app.get("/api/register", sales, async () => {
     const cafe = await items(db, "NOT pt.tracks_inventory AND i.status = 'in_stock'", [], "pt.name, i.name");
-    const types = (await db.query("SELECT id, name, taxable_default, is_book, tracks_inventory FROM product_type ORDER BY id")).rows;
+    const types = (await db.query("SELECT id, name, taxable_default, is_book, tracks_inventory FROM product_type WHERE name <> 'Gift Card' ORDER BY id")).rows;
     const open = (
       await db.query(
         `SELECT t.id, t.number, t.type, t.created_at, s.name AS staff_name, count(l.id)::int AS line_count
@@ -189,6 +191,9 @@ export function salesRoutes(app: FastifyInstance, deps: RegisterDeps) {
 
     if (!itemId && code) {
       const c = code.replace(/\s+/g, " ").trim();
+      if (cleanGan(c)) {
+        return reply.code(409).send({ error: "That's a gift card number. Use Gift card to sell or reload it, or to check its balance.", giftCard: cleanGan(c) });
+      }
       if (/^[BGC]\d{6}$/i.test(c)) {
         const [it] = await items(db, "upper(i.sku) = upper($1)", [c]);
         if (!it) throw new HttpProblem(404, `No item with SKU ${c.toUpperCase()}.`);
@@ -244,12 +249,35 @@ export function salesRoutes(app: FastifyInstance, deps: RegisterDeps) {
         );
         return;
       }
+      if (b.gift_card !== undefined) {
+        const g = body(b.gift_card);
+        const gan = cleanGan(String(g.gan ?? ""));
+        if (!gan) throw new HttpProblem(400, "A Square gift card number is 16 digits starting with 7783.");
+        const amount = int(g, "amount", { required: true, min: 100, max: 200_000 })!;
+        const dup = await q.query("SELECT 1 FROM txn_line WHERE txn_id = $1 AND gift_card_gan = $2", [id, gan]);
+        if (dup.rows[0]) throw new HttpProblem(409, "That gift card is already on this sale.");
+        if (!deps.square.configured()) throw new HttpProblem(503, "Square isn't set up yet, so gift cards can't be sold here.");
+        const card = await deps.square.giftCardByGan(gan);
+        if (card && card.state !== "ACTIVE" && card.state !== "PENDING") {
+          throw new HttpProblem(409, `Square says this card is ${card.state.toLowerCase()}. It can't be loaded.`);
+        }
+        const action = card?.state === "ACTIVE" ? "load" : "activate";
+        const gcType = (await q.query<{ id: number }>("SELECT id FROM product_type WHERE name = 'Gift Card'")).rows[0]!.id;
+        await q.query(
+          `INSERT INTO txn_line (txn_id, description, quantity, list_price, unit_price, taxable, tax_rate, product_type_id, sort,
+             gift_card_gan, gift_card_action, gift_card_id, gift_card_status)
+           VALUES ($1, $2, 1, $3, $3, false, $4, $5, $6, $7, $8, $9, 'pending')`,
+          [id, `${action === "load" ? "Gift card reload" : "Gift card"} ····${gan.slice(-4)}`, amount, taxRate, gcType, sort, gan, action, card?.id ?? null],
+        );
+        return;
+      }
       const quick = body(b.quick);
       const description = str(quick, "description", { required: true, max: 300 })!;
       const price = int(quick, "price", { required: true, min: 0, max: 10_000_000 })!;
       const typeId = int(quick, "product_type_id", { required: true, min: 1 })!;
-      const pt = (await q.query<{ taxable_default: boolean }>("SELECT taxable_default FROM product_type WHERE id = $1", [typeId])).rows[0];
+      const pt = (await q.query<{ taxable_default: boolean; name: string }>("SELECT taxable_default, name FROM product_type WHERE id = $1", [typeId])).rows[0];
       if (!pt) throw new HttpProblem(400, "Unknown product type.");
+      if (pt.name === "Gift Card") throw new HttpProblem(400, "Use Gift card to sell a gift card, so it gets loaded.");
       await q.query(
         `INSERT INTO txn_line (txn_id, description, quantity, list_price, unit_price, taxable, tax_rate, product_type_id, quick_add, sort)
          VALUES ($1, $2, $3, $4, $4, $5, $6, $7, true, $8)`,
@@ -268,6 +296,7 @@ export function salesRoutes(app: FastifyInstance, deps: RegisterDeps) {
       await openSaleRow(q, id, { unlocked: true });
       const before = (await loadSale(q, id)).lines.find((l) => l.id === lineId);
       if (!before) throw new HttpProblem(404, "Line not found.");
+      if (before.gift_card_gan) throw new HttpProblem(409, "To change a gift card's amount, remove it and add it again.");
       const reason = str(b, "reason", { max: 300 }) ?? null;
       const qty = int(b, "quantity", { min: 1, max: 999 });
       if (qty) {
@@ -329,6 +358,17 @@ export function salesRoutes(app: FastifyInstance, deps: RegisterDeps) {
     if (due <= 0 && sale.totals.total > 0) throw new HttpProblem(409, "Nothing is due.");
     const note = str(b, "note", { max: 300 }) ?? null;
     const manual = sale.type === "manual_sale";
+    // A gift card can't buy a gift card, and a comp can't give one away.
+    if ((kind === "square_gift_card" || kind === "comp") && sale.totals.giftCards > 0) {
+      const used = sale.tenders
+        .filter((x) => (x.kind === "square_gift_card" || x.kind === "comp") && (x.status === "approved" || x.status === "pending"))
+        .reduce((a, x) => a + (x.status === "pending" ? (x.requested ?? 0) : x.amount), 0);
+      const room = Math.max(sale.totals.total - sale.totals.giftCards - used, 0);
+      if (room <= 0) throw new HttpProblem(409, `Gift cards on this sale (${money(sale.totals.giftCards)}) have to be paid with cash or a card.`);
+      const asked = int(b, "amount", { min: 1 }) ?? Math.min(due, room);
+      if (asked > room) throw new HttpProblem(409, `Only ${money(room)} can go on a ${kind === "comp" ? "comp" : "gift card"}: the gift cards being bought (${money(sale.totals.giftCards)}) need cash or a card.`);
+      b.amount = asked;
+    }
 
     if (kind === "cash") {
       const given = int(b, "given", { min: 1, max: 10_000_000 }) ?? int(b, "amount", { min: 1, max: 10_000_000 });
@@ -448,6 +488,17 @@ export function salesRoutes(app: FastifyInstance, deps: RegisterDeps) {
     if (sale.business_date !== businessDate()) throw new HttpProblem(409, "Only today's sales can be voided. Earlier sales are fixed with a return (Release 3).");
     if (await dayClosed(db, sale.business_date!)) throw new HttpProblem(409, "Today is closed, so its sales can't be voided.");
 
+    // Take the money back off any gift cards this sale loaded, before refunding anything.
+    for (const l of sale.lines) {
+      if (!l.gift_card_gan || l.gift_card_status !== "done" || !l.gift_card_id) continue;
+      try {
+        await deps.square.unfundGiftCard({ id: l.gift_card_id, amount: l.gross ?? l.unit_price, key: `boss-gc-void-${l.id}` });
+        await db.query("UPDATE txn_line SET gift_card_status = 'reversed' WHERE id = $1", [l.id]);
+      } catch (e) {
+        throw new HttpProblem(409, `The gift card ····${l.gift_card_gan.slice(-4)} couldn't be taken back (${(e as Error).message}). If it has been spent, the sale can't be voided. Nothing was changed.`);
+      }
+    }
+
     const problems: string[] = [];
     for (const t of sale.tenders) {
       if (t.status !== "captured") continue;
@@ -494,6 +545,22 @@ export function salesRoutes(app: FastifyInstance, deps: RegisterDeps) {
     if (sale.status !== "completed") throw new HttpProblem(409, "Receipts go out for completed sales.");
     await sendReceipt(deps, sale, email);
     return { sale: await loadSale(db, id) };
+  });
+
+  /** Retry loading gift cards on a completed sale (for example, if Square was unreachable). */
+  app.post("/api/sales/:id/gift-cards/retry", sales, async (req) => {
+    const id = sid(req.params);
+    await fundGiftCards(deps, id);
+    return { sale: await loadSale(db, id) };
+  });
+
+  /** A gift card's state and balance, by the number on the card. */
+  app.get("/api/gift-cards/:gan", sales, async (req) => {
+    const gan = cleanGan((req.params as { gan: string }).gan);
+    if (!gan) throw new HttpProblem(400, "A Square gift card number is 16 digits starting with 7783.");
+    if (!deps.square.configured()) throw new HttpProblem(503, "Square isn't set up yet.");
+    const card = await deps.square.giftCardByGan(gan);
+    return { gan, card, status: !card ? "new" : card.state.toLowerCase() };
   });
 
   async function finishIfPaid(id: number, staffId: number) {
