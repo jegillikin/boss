@@ -655,7 +655,7 @@ function Receipt({ sale, act, mailReady }: { sale: Sale; act: (fn: () => Promise
         {(["none", "terminal", "email"] as const).map((r) => (
           <label key={r} className="check">
             <input type="radio" name="receipt" checked={(sale.receipt ?? "none") === r} onChange={() => choose(r)} disabled={r === "email" && !mailReady} />{" "}
-            {r === "none" ? "None" : r === "terminal" ? "Terminal's receipt" : "Email"}
+            {r === "none" ? "None" : r === "terminal" ? "Card slip (amounts only)" : "Email (itemized)"}
           </label>
         ))}
       </div>
@@ -667,6 +667,9 @@ function Receipt({ sale, act, mailReady }: { sale: Sale; act: (fn: () => Promise
           onChange={(e) => setEmail(e.target.value)}
           onBlur={() => email !== (sale.receipt_email ?? "") && act(() => patch(`/api/sales/${sale.id}`, { receipt_email: email || null }))}
         />
+      )}
+      {sale.receipt === "terminal" && (
+        <p className="small muted">The Terminal prints a slip for each card or gift card payment, showing the amount only. Cash and comps get no slip.</p>
       )}
       {!mailReady && <p className="small muted">Email receipts need the server's mail set up.</p>}
     </div>
